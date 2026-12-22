@@ -56,14 +56,45 @@ data class ReaderDrawStyle(
     val tipColor: Color,
     val underline: Boolean,
     val isEInk: Boolean,
+    val fonts: ReaderFonts,
 ) {
     fun styleFor(base: TextStyle, inline: InlineStyle?): TextStyle {
         if (inline == null) return base
         var result = base
         if (inline.bold) result = result.copy(fontWeight = FontWeight.Bold)
         if (inline.italic) result = result.copy(fontStyle = FontStyle.Italic)
+        if (inline.bold || inline.italic) {
+            result = result.copy(fontFamily = fonts.inline(inline.bold, inline.italic))
+        }
         if (inline.scale != 1f) result = result.copy(fontSize = base.fontSize * inline.scale)
         return result
+    }
+}
+
+/** 阅读页各处文字使用的字体, 由同一个字体来源按字重与斜体取出。 */
+@Immutable
+class ReaderFonts(
+    private val family: FontFamily,
+    private val fontPath: String,
+    private val contentWeight: Int,
+    titleWeight: Int,
+) {
+    val content: FontFamily = styledReaderFontFamily(family, fontPath, contentWeight)
+    val title: FontFamily = styledReaderFontFamily(family, fontPath, titleWeight)
+
+    /** 页眉页脚: 与原版一致, 用正文字体的常规字重, 不随粗细设置变化。 */
+    val tip: FontFamily = styledReaderFontFamily(family, fontPath, 400)
+
+    private val bold by lazy { styledReaderFontFamily(family, fontPath, 700) }
+    private val italic by lazy { styledReaderFontFamily(family, fontPath, contentWeight, italic = true) }
+    private val boldItalic by lazy { styledReaderFontFamily(family, fontPath, 700, italic = true) }
+
+    /** 正文行内粗体 / 斜体片段的字体。 */
+    fun inline(bold: Boolean, italic: Boolean): FontFamily = when {
+        bold && italic -> boldItalic
+        bold -> this.bold
+        italic -> this.italic
+        else -> content
     }
 }
 
@@ -94,7 +125,9 @@ fun rememberReaderDrawStyle(): ReaderDrawStyle {
     }
 
     // 两条文本管线均从同一字体描述解析；字体文件只在路径变化时读一次
-    val fontPath = remember(styleVersion, readBookConfig) { readBookConfig.textFont }
+    val fontPath = remember(styleVersion, readBookConfig) {
+        readBookConfig.textFont.ifEmpty { systemReaderFontPath() }
+    }
     val contentFont = remember(fontPath, readBookConfig.textBold) {
         readerFontDescription(fontPath, ReaderFontWeights.content(readBookConfig.textBold))
     }
@@ -106,10 +139,13 @@ fun rememberReaderDrawStyle(): ReaderDrawStyle {
     val fontFamily = remember(contentFont.familyIdentity) {
         resolveReaderFontFamily(contentFont)
     }
+    val fonts = remember(fontFamily, contentFont, titleFont) {
+        ReaderFonts(fontFamily, fontPath, contentFont.weight, titleFont.weight)
+    }
 
     return remember(
         styleVersion,
-        fontFamily,
+        fonts,
         contentFont,
         titleFont,
         accentColor,
@@ -120,7 +156,7 @@ fun rememberReaderDrawStyle(): ReaderDrawStyle {
         buildReaderDrawStyle(
             readBookConfig,
             readTipConfig,
-            fontFamily,
+            fonts,
             contentFont,
             titleFont,
             accentColor,
@@ -144,7 +180,7 @@ private val redrawChanges = setOf(
 private fun buildReaderDrawStyle(
     readBookConfig: ReadBookConfigShared,
     readTipConfig: ReadTipConfigShared,
-    fontFamily: FontFamily,
+    fonts: ReaderFonts,
     contentFont: ReaderFontDescription,
     titleFont: ReaderFontDescription,
     accentColor: Color,
@@ -157,26 +193,26 @@ private fun buildReaderDrawStyle(
     val contentWeight = FontWeight(contentFont.weight)
     val letterSpacing = readBookConfig.letterSpacing
     val contentSize = readBookConfig.textSize.sp
-    // 标题字号 = 正文 + titleSize 配置 + 固定"略大"增量（用户需求：正文标题比正文略大；
-    // 与排版侧 ReaderRoute.titleSizePx / app 端 TextStyleProvider 同一口径，见 TITLE_SIZE_EXTRA_SP）
+    // 标题字号 = 正文 + titleSize 配置（与排版侧 ReaderRoute.titleSizePx 同一口径，
+    // 见 TITLE_SIZE_EXTRA_SP）
     val titleSize = (readBookConfig.textSize + readBookConfig.titleSize + TITLE_SIZE_EXTRA_SP).sp
-    // 页眉/页脚 tip 主题色（tipColor=0 时跟随正文色），正文标题同用此色
+    // 页眉/页脚 tip 主题色（tipColor=0 时跟随正文色）
     val tipColor = Color(if (readTipConfig.tipColor == 0) readBookConfig.textColor else readTipConfig.tipColor)
     val contentStyle = TextStyle(
         color = textColor,
         fontSize = contentSize,
         fontWeight = contentWeight,
-        fontFamily = fontFamily,
+        fontFamily = fonts.content,
         // Android Paint.letterSpacing 是字号倍数，Compose 对应单位是 em
         letterSpacing = letterSpacing.em,
     )
     return ReaderDrawStyle(
         contentStyle = contentStyle,
-        // 正文标题与页眉/页脚同主题色（tipColor），字号略大（用户需求）
+        // 与原版 titlePaint 一致：标题用正文色
         titleStyle = contentStyle.copy(
             fontSize = titleSize,
             fontWeight = titleWeight,
-            color = tipColor,
+            fontFamily = fonts.title,
         ),
         rubyStyle = contentStyle.copy(fontSize = contentSize * 0.5f),
         letterSpacingEm = letterSpacing,
@@ -198,6 +234,7 @@ private fun buildReaderDrawStyle(
         tipColor = tipColor,
         underline = readBookConfig.underline,
         isEInk = isEInk,
+        fonts = fonts,
     )
 }
 
@@ -228,12 +265,9 @@ fun headerTipVisible(headerMode: Int, hideStatusBar: Boolean): Boolean = when (h
 const val READ_TIP_TEXT_SIZE_SP = 12
 
 /**
- * 正文标题相对正文的固定"略大"字号增量（sp），叠加在 `textSize + titleSize` 配置之上
- * （用户需求：正文标题字号略大，且与页眉/页脚同主题色）。
+ * 正文标题在 `textSize + titleSize` 配置之上的固定字号增量（sp）。原版没有这项增量，故为 0。
  *
- * 排版侧必须与绘制侧同一字号口径，否则行盒与字形错位：
- * - 绘制: [ReaderDrawStyle.titleStyle]（本文件）
- * - 共享排版度量: [io.legado.app.ui.route.ReaderRoute] 的 titleSizePx
- * - app 端排版度量: `TextStyleProvider.titlePaint`
+ * 绘制（[ReaderDrawStyle.titleStyle]）、排版度量（[io.legado.app.ui.route.ReaderRoute] 的
+ * titleSizePx）与设置页的字号显示都取本值，否则行盒与字形错位。
  */
-const val TITLE_SIZE_EXTRA_SP = 2
+const val TITLE_SIZE_EXTRA_SP = 0

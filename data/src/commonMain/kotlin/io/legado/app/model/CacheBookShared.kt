@@ -47,6 +47,7 @@ import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -997,7 +998,9 @@ object CacheBookShared {
                 }
                 return content
             } catch (e: Exception) {
-                if (e is CancellationException) {
+                // 脚本里的网页加载超时也是 CancellationException, 但任务没被取消: 按失败显示
+                val timedOut = e is TimeoutCancellationException && currentCoroutineContext().isActive
+                if (e is CancellationException && !timedOut) {
                     onDirectCancel(chapter.index)
                     throw e
                 }

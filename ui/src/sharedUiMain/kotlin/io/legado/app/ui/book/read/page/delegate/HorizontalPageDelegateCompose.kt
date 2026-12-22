@@ -156,8 +156,7 @@ abstract class HorizontalPageDelegateCompose(
         isMoved = false
         isRunning = false
         _currentOffset = 0f
-        // 对照旧 abortAnim: 动画被打断 (scroller 未完成) → isAbortAnim=true, 吞一次后续
-        // nextPageByAnim/prevPageByAnim; 静止按下 → false 正常翻页
+        // 对照旧 abortAnim: 动画被打断 → isAbortAnim=true, 中心格点击据此忽略 (不弹菜单)
         isAbortAnim = wasRunning
         if (wasRunning && dir != PageDirectionShared.NONE && !isCancel) {
             // 对照 app 端 readView.fillPage(mDirection): 中断时立即完成翻页
@@ -223,18 +222,10 @@ abstract class HorizontalPageDelegateCompose(
     }
 
     override fun nextPageByAnim(animDurationMs: Int) {
-        // 与 app 端 HorizontalPageDelegate.nextPageByAnim 对应：
-        // abortAnim → setDirection → setStartPoint → onAnimStart
-        // 必须经 onAnimStart 而非直接起动画，否则 NoAnim 的"松手即翻"覆写被绕过。
-        // 吞一次 (对照旧 isAbortAnim): 动画中点击只打断不翻页
-        if (isAbortAnim) {
-            isAbortAnim = false
-            return
-        }
-        // 不做 isRunning 拦截：动画中按键由 abortAnim 打断补页后重翻（对齐原版语义），
-        // 快速连按的合法按键不静默丢弃；拖拽中按键由 abortAnim 的 isMoved 复位重新起算。
-        if (!hasNext()) return
+        // 与 app 端 HorizontalPageDelegate.nextPageByAnim 对应: 先中断并补完上一次翻页再翻下一页,
+        // 快速连点不丢页 (打断后吞一次点击只属于滚动模式); 补页后才能判断还有没有下一页
         abortAnim()
+        if (!hasNext()) return
         setDirection(PageDirectionShared.NEXT)
         // 模拟从右侧按下，向左滑（与 app 端 setStartPoint(viewWidth*0.9f, y) 对应，
         // y 按上次触点落在上/下半屏取 1f 或 viewHeight*0.9f，仿真翻页据此选页脚）
@@ -250,14 +241,9 @@ abstract class HorizontalPageDelegateCompose(
     }
 
     override fun prevPageByAnim(animDurationMs: Int) {
-        // 与 app 端 HorizontalPageDelegate.prevPageByAnim 对应；吞一次（对照旧 isAbortAnim）
-        // 与 isRunning 拦截理由同 [nextPageByAnim]
-        if (isAbortAnim) {
-            isAbortAnim = false
-            return
-        }
-        if (!hasPrev()) return
+        // 与 app 端 HorizontalPageDelegate.prevPageByAnim 对应, 同 nextPageByAnim
         abortAnim()
+        if (!hasPrev()) return
         setDirection(PageDirectionShared.PREV)
         // 模拟从左下角按下，向右滑（与 app 端 setStartPoint(0f, viewHeight) 对应）
         startX = 0f

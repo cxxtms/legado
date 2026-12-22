@@ -13,10 +13,13 @@ import io.legado.app.exception.RegexTimeoutException
 import io.legado.app.help.config.AppConfigProviders
 import io.legado.app.help.coroutine.runBlockingInScope
 import io.legado.app.utils.INLINE_END
+import io.legado.app.utils.INLINE_SEP
 import io.legado.app.utils.INLINE_START
+import io.legado.app.utils.InlineStyleTokens
 import io.legado.app.utils.RegexReplacers
 import io.legado.app.utils.RuleMatchSpans
 import io.legado.app.utils.RuleRegexes
+import io.legado.app.utils.STYLE_CTRL
 import io.legado.app.utils.escapeRegex
 import io.legado.app.utils.forEachInlineSpan
 import io.legado.app.utils.stripInlineAnnotations
@@ -325,6 +328,9 @@ class ContentProcessorShared(
             if (useReplace && book.getUseReplaceRule()) {
                 // 替换 (正则规则前置关键字探测, 未命中直接跳过)
                 effectiveReplaceRules = arrayListOf()
+                // 规则按「行首没有缩进」书写 (`\n广告`、`(?m)^广告`), 先去掉每行首尾空白, 换完再补回缩进
+                val indented = mContent.hasIndentedLine()
+                mContent = mContent.lines().joinToString("\n") { it.trim() }
                 val inlineProtected = mContent.indexOf(INLINE_START) != -1
                 var plainContent: String? = null
                 getContentReplaceRules().forEach { item ->
@@ -389,6 +395,7 @@ class ContentProcessorShared(
                         deps.toastOnUi("替换净化: 规则 ${item.name}替换出错")
                     }
                 }
+                if (indented) mContent = mContent.restoreIndent()
             }
         }
         val contentList = mutableListOf<String>()
@@ -425,6 +432,20 @@ class ContentProcessorShared(
         const val HEAD_TITLE_TIMEOUT = 3000L
     }
 }
+
+private const val PARAGRAPH_INDENT = "\u3000\u3000"
+private const val ALIGN_CENTER_MARK = "$INLINE_START$STYLE_CTRL${InlineStyleTokens.ALIGN_CENTER}$INLINE_SEP"
+private const val ALIGN_RIGHT_MARK = "$INLINE_START$STYLE_CTRL${InlineStyleTokens.ALIGN_RIGHT}$INLINE_SEP"
+
+private fun String.hasIndentedLine(): Boolean =
+    startsWith(PARAGRAPH_INDENT) || contains("\n$PARAGRAPH_INDENT")
+
+/** 补回段首缩进, 并去掉被规则清空的行; 居中/居右的行以控制符开头, 本就没有缩进。 */
+private fun String.restoreIndent(): String =
+    lineSequence().filter { it.isNotBlank() }.joinToString("\n") { line ->
+        if (line.startsWith(ALIGN_CENTER_MARK) || line.startsWith(ALIGN_RIGHT_MARK)) line
+        else PARAGRAPH_INDENT + line.trimStart()
+    }
 
 private fun applyReplaceRule(text: String, rule: ReplaceRule): String =
     if (rule.isRegex) {

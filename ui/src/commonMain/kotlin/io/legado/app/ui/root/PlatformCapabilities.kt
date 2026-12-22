@@ -9,6 +9,7 @@ import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.BookSourcePart
 import io.legado.app.data.entities.HttpTTS
+import io.legado.app.help.tts.SystemTtsEngineInfo
 import io.legado.app.data.entities.Review
 import io.legado.app.help.DirectLinkUploadRule
 import io.legado.app.help.RssToolbarActions
@@ -223,6 +224,9 @@ interface PlatformCapabilities {
 
     // 跳转系统 TTS 设置页 (app 端 IntentHelp.openTTSSetting)
     fun openTtsSettings() = unsupported("系统 TTS 设置")
+
+    /** 系统里已安装的朗读引擎 (对照原版 SpeakEngineViewModel.sysEngines), 无法列出的端为空。 */
+    suspend fun listSystemTtsEngines(): List<SystemTtsEngineInfo> = emptyList()
 
     /** 弹出 HttpTTS 引擎新增/编辑对话框 (对照 app 端 HttpTtsEditDialog, engine=null 新增) */
     fun showHttpTtsEditDialog(engine: HttpTTS?) = unsupported("编辑 TTS 引擎")

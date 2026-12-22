@@ -92,6 +92,7 @@ import io.legado.app.ui.book.read.config.CustomPageKeyDialogHost
 import io.legado.app.ui.book.read.config.ReadAloudDialog
 import io.legado.app.ui.book.read.page.SelectionGeometry
 import io.legado.app.ui.book.read.page.TITLE_SIZE_EXTRA_SP
+import io.legado.app.ui.book.read.page.systemReaderFontPath
 import io.legado.app.ui.book.read.page.delegate.ScrollPageDelegateCompose
 import io.legado.app.ui.book.read.page.entities.PageDirectionShared
 import io.legado.app.ui.book.read.page.turnPage
@@ -1475,7 +1476,7 @@ private fun buildLayoutConfig(
         paddingRight = config.paddingRight.dp.roundToPx(),
         paddingBottom = config.paddingBottom.dp.roundToPx(),
         textSizePx = textSizePx,
-        // 标题字号 = 正文 + titleSize + 固定"略大"增量（与绘制侧 ReaderDrawStyle.titleStyle 同口径）
+        // 标题字号 = 正文 + titleSize（与绘制侧 ReaderDrawStyle.titleStyle 同口径）
         titleSizePx = (config.textSize + config.titleSize + TITLE_SIZE_EXTRA_SP).sp.toPx(),
         // 字重档位：度量侧经 LayoutConfig.contentWeight/titleWeight 取与绘制侧同一面字重
         textBold = config.textBold,
@@ -1493,6 +1494,7 @@ private fun buildLayoutConfig(
         hangFirstPunctuation = config.hangFirstPunctuation,
         titleMode = config.titleMode,
         // 度量侧字体与 ReaderDrawStyle 的 loadReaderFontFamily 同一路径，避免度量/绘制不同字体
-        textFontPath = config.textFont,
+        textFontPath = config.textFont.ifEmpty { systemReaderFontPath() },
+        classicTypesetting = true,
     )
 }

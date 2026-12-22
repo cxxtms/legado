@@ -12,6 +12,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
 import java.nio.file.Paths
+import kotlin.time.Duration
 
 /**
  * [FileDownloader] 的桌面 JVM actual 实现。
@@ -81,7 +82,8 @@ class DesktopFileDownloader : FileDownloader {
      */
     private fun getOkHttpClient(): OkHttpClient {
         return kotlin.runCatching {
-            OkHttpClientProviders.get().okHttpClient
+            // 安装包等大文件不限总时长, 断流由读超时发现
+            OkHttpClientProviders.get().okHttpClient.newBuilder().callTimeout(Duration.ZERO).build()
         }.getOrElse {
             OkHttpClient()
         }

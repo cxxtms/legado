@@ -328,6 +328,72 @@ interface JsExtensionsCommon {
         return JsCryptoProviders.get().createSign(algorithm)
     }
 
+    //****************** 旧版加解密函数: 已有书源仍在调用, 保留 ******************//
+
+    fun aesDecodeToByteArray(str: String, key: String, transformation: String, iv: String?): ByteArray? =
+        createSymmetricCrypto(transformation, key, iv).decrypt(str)
+
+    fun aesDecodeToString(str: String, key: String, transformation: String, iv: String?): String? =
+        createSymmetricCrypto(transformation, key, iv).decrypt(str).decodeToString()
+
+    /** @param key @param iv 均为 Base64 */
+    fun aesDecodeArgsBase64Str(data: String, key: String, mode: String, padding: String, iv: String?): String? =
+        createSymmetricCrypto(
+            "AES/$mode/$padding", base64DecodeToByteArray(key), base64DecodeToByteArray(iv)
+        ).decrypt(data).decodeToString()
+
+    fun aesBase64DecodeToByteArray(str: String, key: String, transformation: String, iv: String?): ByteArray? =
+        createSymmetricCrypto(transformation, key, iv).decrypt(str)
+
+    fun aesBase64DecodeToString(str: String, key: String, transformation: String, iv: String?): String? =
+        createSymmetricCrypto(transformation, key, iv).decrypt(str).decodeToString()
+
+    fun aesEncodeToByteArray(data: String, key: String, transformation: String, iv: String?): ByteArray? =
+        createSymmetricCrypto(transformation, key, iv).encrypt(data)
+
+    /** 名为加密, 原版一直是解密, 书源依赖此行为 */
+    fun aesEncodeToString(data: String, key: String, transformation: String, iv: String?): String? =
+        createSymmetricCrypto(transformation, key, iv).decrypt(data).decodeToString()
+
+    fun aesEncodeToBase64ByteArray(data: String, key: String, transformation: String, iv: String?): ByteArray? =
+        createSymmetricCrypto(transformation, key, iv).encryptBase64(data).encodeToByteArray()
+
+    fun aesEncodeToBase64String(data: String, key: String, transformation: String, iv: String?): String? =
+        createSymmetricCrypto(transformation, key, iv).encryptBase64(data)
+
+    fun aesEncodeArgsBase64Str(data: String, key: String, mode: String, padding: String, iv: String?): String? =
+        createSymmetricCrypto("AES/$mode/$padding", key, iv).encryptBase64(data)
+
+    fun desDecodeToString(data: String, key: String, transformation: String, iv: String?): String? =
+        createSymmetricCrypto(transformation, key, iv).decrypt(data).decodeToString()
+
+    fun desBase64DecodeToString(data: String, key: String, transformation: String, iv: String?): String? =
+        createSymmetricCrypto(transformation, key, iv).decrypt(data).decodeToString()
+
+    fun desEncodeToString(data: String, key: String, transformation: String, iv: String?): String? =
+        createSymmetricCrypto(transformation, key, iv).encrypt(data).decodeToString()
+
+    fun desEncodeToBase64String(data: String, key: String, transformation: String, iv: String?): String? =
+        createSymmetricCrypto(transformation, key, iv).encryptBase64(data)
+
+    fun tripleDESDecodeStr(data: String, key: String, mode: String, padding: String, iv: String?): String? =
+        createSymmetricCrypto("DESede/$mode/$padding", key, iv).decrypt(data).decodeToString()
+
+    /** @param key 为 Base64, iv 为原文 */
+    fun tripleDESDecodeArgsBase64Str(data: String, key: String, mode: String, padding: String, iv: String?): String? =
+        createSymmetricCrypto(
+            "DESede/$mode/$padding", base64DecodeToByteArray(key), iv?.encodeToByteArray()
+        ).decrypt(data).decodeToString()
+
+    fun tripleDESEncodeBase64Str(data: String, key: String, mode: String, padding: String, iv: String?): String? =
+        createSymmetricCrypto("DESede/$mode/$padding", key, iv).encryptBase64(data)
+
+    /** @param key 为 Base64, iv 为原文 */
+    fun tripleDESEncodeArgsBase64Str(data: String, key: String, mode: String, padding: String, iv: String?): String? =
+        createSymmetricCrypto(
+            "DESede/$mode/$padding", base64DecodeToByteArray(key), iv?.encodeToByteArray()
+        ).encryptBase64(data)
+
     //****************** P1: webView 系列 (从 app JsExtensions 下沉) ******************//
 
     /**

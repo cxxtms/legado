@@ -40,7 +40,9 @@ import io.legado.app.help.tts.HttpTtsCacheDirProvider
 import io.legado.app.help.tts.HttpTtsDownloadCallback
 import io.legado.app.help.tts.HttpTtsDownloadScheduler
 import io.legado.app.help.tts.HttpTtsFileInfo
+import io.legado.app.help.tts.HttpTtsPreDownload
 import io.legado.app.help.tts.ReadAloudQueue
+import io.legado.app.help.tts.upcomingPreDownloads
 import io.legado.app.model.ReadAloud
 import io.legado.app.model.analyzeRule.AnalyzeUrl
 import io.legado.app.ui.book.read.page.entities.getNeedReadAloud
@@ -173,11 +175,6 @@ class HttpReadAloudService : BaseReadAloudService(),
             downloadTaskActiveLock.withLock {
                 ensureActive()
                 val httpTts = ReadAloud.httpTTS ?: throw NoStackTraceException("tts is null")
-                val preDownloadContents = readBook?.nextTextChapter?.value?.let {
-                    ReadAloudQueue.splitParagraphsSequence(
-                        it.getNeedReadAloud(0, readAloudByPage, 0, 1)
-                    )
-                }
                 downloadScheduler.downloadAndPlayAudios(
                     httpTts = httpTts,
                     contentList = listOf(currentPlaybackText),
@@ -187,12 +184,24 @@ class HttpReadAloudService : BaseReadAloudService(),
                     ttsUrl = ReadAloud.httpTTS?.url,
                     callback = downloadCallback(currentPlaybackToken),
                     coroutineContext = currentCoroutineContext(),
-                    preDownloadContents = preDownloadContents,
+                    preDownloads = upcomingPreDownloads(),
                 )
             }
         }.onError {
             AppLog.put("朗读下载出错\n${it.localizedMessage}", it, true)
         }
+    }
+
+    private fun upcomingPreDownloads(): List<HttpTtsPreDownload> {
+        val nextChapter = readBook?.nextTextChapter?.value
+        return upcomingPreDownloads(
+            playback = readAloudController.playbackQueue.snapshot,
+            chapterTitle = textChapter?.title,
+            nextChapterTitle = nextChapter?.title,
+            nextChapterParagraphs = nextChapter?.let {
+                ReadAloudQueue.splitParagraphsSequence(it.getNeedReadAloud(0, readAloudByPage, 0, 1))
+            }.orEmpty(),
+        )
     }
 
     private fun downloadAndPlayAudiosStream() {
@@ -239,17 +248,13 @@ class HttpReadAloudService : BaseReadAloudService(),
         httpTts: HttpTTS,
         downloaderChannel: Channel<Downloader>
     ) {
-        val textChapter = readBook?.nextTextChapter?.value ?: return
-        val contentList = ReadAloudQueue
-            .splitParagraphsSequence(textChapter.getNeedReadAloud(0, readAloudByPage, 0, 1))
-            .toList()
         val flow = loadingState.debounce(1.seconds)
-        contentList.forEach { content ->
+        upcomingPreDownloads().forEach { item ->
             currentCoroutineContext().ensureActive()
             val fileName = downloadScheduler.md5SpeakFileName(
-                content, this.textChapter?.title, ReadAloud.httpTTS?.url
+                item.content, item.chapterTitle, ReadAloud.httpTTS?.url
             )
-            val speakText = content.replace(AppPattern.notReadAloudRegex, "")
+            val speakText = item.content.replace(AppPattern.notReadAloudRegex, "")
             val dataSourceFactory = createDataSourceFactory(httpTts, speakText)
             val downloader = createDownloader(dataSourceFactory, fileName)
             downloaderChannel.send(downloader)

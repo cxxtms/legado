@@ -2855,6 +2855,7 @@ class ReadBookViewModelShared(
             contentWeight = cfg.contentWeight,
             titleWeight = cfg.titleWeight,
             styleMeasurers = styleMeasurers,
+            classicTypesetting = cfg.classicTypesetting,
         )
     }
 
@@ -3431,6 +3432,8 @@ class ReadBookViewModelShared(
          * 度量器必须按绘制侧同一字重取字形，否则「粗体绘制 / 常规度量」会让行尾溢出。
          */
         val textBold: Int = 0,
+        /** 按原版规则排版（标点全角宽、中西文不加间距、余量均摊到字间）。 */
+        val classicTypesetting: Boolean = false,
     ) {
         /** 正文字重（100..900），与绘制侧 ReaderDrawStyle 同源 [ReaderFontWeights]。 */
         val contentWeight: Int get() = ReaderFontWeights.content(textBold)

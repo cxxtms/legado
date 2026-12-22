@@ -179,7 +179,9 @@ internal object ExtensionLoader {
             }
             ?.filter { isPackageAnExtension(it) }
             ?.map { ExtensionInfo(packageInfo = it, isShared = false) }
-            ?: emptySequence()
+            // 下面按包名反复查找: 不落成列表的话, 每查一次就把全部扩展包重新解析一遍
+            ?.toList()
+            .orEmpty()
 
         val extPkgs = (sharedExtPkgs + privateExtPkgs)
             // 同包名去重, 共享扩展默认优先

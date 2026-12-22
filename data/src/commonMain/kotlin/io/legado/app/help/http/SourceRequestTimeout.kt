@@ -1,5 +1,8 @@
 package io.legado.app.help.http
 
+import io.legado.app.exception.NoStackTraceException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlin.coroutines.AbstractCoroutineContextElement
@@ -15,7 +18,14 @@ internal class SourceRequestDeadline(
     companion object Key : CoroutineContext.Key<SourceRequestDeadline>
 }
 
-/** 以 [timeoutMillis] 毫秒剩余预算运行 [block] (须为正); 同源截止只取更早不重置, 已过期立即超时。 */
+/** 书源请求超过时限。 */
+class SourceRequestTimeoutException : NoStackTraceException("请求超时")
+
+/**
+ * 以 [timeoutMillis] 毫秒剩余预算运行 [block] (须为正); 同源截止只取更早不重置, 已过期立即超时。
+ *
+ * @throws SourceRequestTimeoutException 到点未完成
+ */
 internal suspend fun <T> withSourceRequestTimeout(
     timeoutMillis: Long,
     block: suspend () -> T
@@ -23,8 +33,15 @@ internal suspend fun <T> withSourceRequestTimeout(
     val deadline = TimeSource.Monotonic.markNow() + timeoutMillis.milliseconds
     val existing = coroutineContext[SourceRequestDeadline]?.deadline
     val effective = if (existing != null && existing <= deadline) existing else deadline
-    return withTimeout(effective - TimeSource.Monotonic.markNow()) {
-        withContext(SourceRequestDeadline(effective)) { block() }
+    return try {
+        withTimeout(effective - TimeSource.Monotonic.markNow()) {
+            withContext(SourceRequestDeadline(effective)) { block() }
+        }
+    } catch (_: TimeoutCancellationException) {
+        // 页面退出或外层时限到期时按取消上抛; 只是本次请求超时则报错,
+        // 否则调用方会当成"已取消"而不提示, 页面一直停在加载中
+        coroutineContext.ensureActive()
+        throw SourceRequestTimeoutException()
     }
 }
 

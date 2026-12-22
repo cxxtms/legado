@@ -1,6 +1,5 @@
 package io.legado.app.help.http
 
-import eu.kanade.tachiyomi.network.interceptor.CHALLENGE_CALL_TIMEOUT_MS
 import io.legado.app.constant.AppConst
 import io.legado.app.help.CacheManager
 import io.legado.app.help.UserAgentProviders
@@ -47,6 +46,9 @@ val cookieJar by lazy {
     }
 }
 
+/** 请求标记: 书源启用了 cookie 自动管理。跳转后的请求沿用同一标记。 */
+private object CookieJarEnabled
+
 private var _okHttpClient: OkHttpClient? = null
 
 val okHttpClient: OkHttpClient
@@ -63,7 +65,8 @@ private fun createOkHttpClient(): OkHttpClient {
         .connectTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
-        .callTimeout(CHALLENGE_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        // 图片、书源合集等也走本客户端, 含读完内容; 网页请求另由 AnalyzeUrlCore 限到 15 秒
+        .callTimeout(60, TimeUnit.SECONDS)
         //.cookieJar(cookieJar = cookieJar)
         .retryOnConnectionFailure(true)
         .connectionSpecs(specs)
@@ -84,6 +87,7 @@ private fun createOkHttpClient(): OkHttpClient {
             // 桥接未注册时跳过 (与桌面端一致), 不影响主流程。
             val bridge = CookieJarBridgeHolder.get()
             if (enableCookieJar) {
+                builder.tag(CookieJarEnabled::class.java, CookieJarEnabled)
                 builder.removeHeader(cookieJarHeader)
                 request = bridge?.loadRequest(builder.build()) ?: builder.build()
             } else {
@@ -105,6 +109,15 @@ private fun createOkHttpClient(): OkHttpClient {
                 bridge?.saveResponse(progressResponse)
             }
             progressResponse
+        }
+        // 上面只见得到最终响应; 登录和验证常在跳转途中下发 cookie, 要逐跳保存并带给下一跳
+        .addNetworkInterceptor { chain ->
+            val request = chain.request()
+            val bridge = CookieJarBridgeHolder.get()
+            if (bridge == null || request.tag(CookieJarEnabled::class.java) == null) {
+                return@addNetworkInterceptor chain.proceed(request)
+            }
+            chain.proceed(bridge.loadRequest(request)).also(bridge::saveResponse)
         }
     // Cronet 走 CronetProviders 注入; app 端注册实现转发到 Cronet object,
     // 桌面端不注册 (跳过 eventListener/interceptor, 与裁剪版一致)。

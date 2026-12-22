@@ -280,8 +280,10 @@ class AudioPlayService : BaseService(), AudioPlaySessionHost {
     }
 
     override fun onDestroy() {
+        // lifecycleScope 在 super.onDestroy() 返回后才由排到队首的消息取消, 投递到主线程的收尾会
+        // 排在它后面被一起取消, 所以必须当场收尾
+        session.endSessionNow()
         super.onDestroy()
-        session.endSession()
         lyricOverlayWatchJob?.cancel()
         lyricOverlayWatchJob = null
         lyricOverlayHost.release()
@@ -465,7 +467,7 @@ class AudioPlayService : BaseService(), AudioPlaySessionHost {
                 .setState(
                     state,
                     exoPlayer.currentPosition,
-                    if (state == PlaybackStateCompat.STATE_PLAYING) 1f else 0f
+                    if (state == PlaybackStateCompat.STATE_PLAYING) session.playSpeed else 0f
                 )
                 .setBufferedPosition(exoPlayer.bufferedPosition)
                 // 媒体卡片 (Android 13+) 的按钮顺序 = 自定义动作的添加顺序 (先添加的排最左):

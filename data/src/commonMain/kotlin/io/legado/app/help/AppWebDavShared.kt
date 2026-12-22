@@ -46,6 +46,7 @@ import io.legado.app.lib.webdav.WebDav
 import io.legado.app.lib.webdav.WebDavAuthProvider
 import io.legado.app.lib.webdav.WebDavException
 import io.legado.app.lib.webdav.WebDavFile
+import io.legado.app.lib.webdav.isNotFound
 import io.legado.app.lib.webdav.isRequestUrlInScope
 import io.legado.app.lib.webdav.serverAuthProvider
 import io.legado.app.model.analyzeRule.AnalyzeUrlCore
@@ -215,22 +216,26 @@ object AppWebDavShared {
                 ?: throw WebDavException("Unexpected WebDav Authorization")
             return WebDav(path, Authorization(config), serverAuthProvider(serverId))
         }
-        if (authorization == null) {
-            try {
-                reloadMutex.withLock {
-                    if (authorization != null) return@withLock
-                    val snapshot = configSnapshot()
-                    if (snapshot.account.isEmpty() || snapshot.password.isEmpty()) return@withLock
-                    val mAuthorization = Authorization(snapshot.account, snapshot.password)
-                    checkCredentials(snapshot.rootUrl, mAuthorization)
-                    if (snapshot.isCurrent) authorization = mAuthorization
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
-        }
+        ensureAuthorization()
         return webDavForDefaultConfig(path)
+    }
+
+    /** 还没有凭据时补一次只读认证 (不建目录); 启动期认证正在进行时等它完成。失败时凭据保持为空。 */
+    private suspend fun ensureAuthorization() {
+        if (authorization != null) return
+        try {
+            reloadMutex.withLock {
+                if (authorization != null) return@withLock
+                val snapshot = configSnapshot()
+                if (snapshot.account.isEmpty() || snapshot.password.isEmpty()) return@withLock
+                val mAuthorization = Authorization(snapshot.account, snapshot.password)
+                checkCredentials(snapshot.rootUrl, mAuthorization)
+                if (snapshot.isCurrent) authorization = mAuthorization
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
     }
 
     /**
@@ -382,7 +387,7 @@ object AppWebDavShared {
 
     /** 根地址拼装 (默认地址 / 补单个尾斜杠 / 追加子目录); 实时值与配置快照共用这一套语义。 */
     private fun buildRootWebDavUrl(configUrl: String, dir: String): String {
-        var url = if (configUrl.isEmpty()) DEFAULT_WEB_DAV_URL else configUrl
+        var url = configUrl.trim().ifEmpty { DEFAULT_WEB_DAV_URL }
         if (!url.endsWith("/")) url = "$url/"
         if (dir.isNotEmpty()) url = "$url$dir/"
         return url
@@ -520,8 +525,46 @@ object AppWebDavShared {
         if (!isNetworkAvailable()) return
         authorization?.let { auth ->
             val putUrl = "$rootWebDavUrl$fileName"
-            WebDav(putUrl, auth, dynamicAuth).upload(BackupShared.zipFilePath)
+            uploadCreatingDirs(auth, listOf(rootWebDavUrl)) {
+                WebDav(putUrl, auth, dynamicAuth).upload(BackupShared.zipFilePath)
+            }
             pruneOldBackups(auth, fileName)
+        }
+    }
+
+    /**
+     * 上传, 目录不存在时建好再传一次。
+     *
+     * 目录只在 [upConfig] 里建; 刚填好账号时只校验了凭据, 重启前的首次上传会因目录不存在失败。
+     *
+     * @param dirUrls 所需目录, 由外到内
+     */
+    private suspend fun uploadCreatingDirs(
+        auth: Authorization,
+        dirUrls: List<String>,
+        upload: suspend () -> Unit,
+    ) {
+        try {
+            upload()
+        } catch (e: WebDavException) {
+            val dirMissing = try {
+                WebDav(dirUrls.last(), auth, dynamicAuth).getWebDavFile()
+                false
+            } catch (checkError: Exception) {
+                currentCoroutineContext().ensureActive()
+                (checkError as? WebDavException)?.isNotFound == true
+            }
+            if (!dirMissing) throw e
+            dirUrls.forEach { WebDav(it, auth, dynamicAuth).makeAsDir() }
+            upload()
+        }
+    }
+
+    private suspend fun putProgress(auth: Authorization, bookProgress: BookProgress) {
+        val url = getProgressUrl(bookProgress.name, bookProgress.author)
+        val json = GSON.toJson(bookProgress).encodeToByteArray()
+        uploadCreatingDirs(auth, listOf(rootWebDavUrl, bookProgressUrl)) {
+            WebDav(url, auth, dynamicAuth).upload(json, "application/json")
         }
     }
 
@@ -790,10 +833,7 @@ object AppWebDavShared {
         if (!AppConfigProviders.get().syncBookProgress) return
         if (!isNetworkAvailable()) return
         try {
-            val bookProgress = BookProgress(book)
-            val json = GSON.toJson(bookProgress)
-            val url = getProgressUrl(book.name, book.author)
-            WebDav(url, auth, dynamicAuth).upload(json.encodeToByteArray(), "application/json")
+            putProgress(auth, BookProgress(book))
             book.syncTime = systemCurrentTimeMillis()
             onSuccess?.invoke()
         } catch (e: Exception) {
@@ -810,9 +850,7 @@ object AppWebDavShared {
             val auth = authorization ?: return
             if (!AppConfigProviders.get().syncBookProgress) return
             if (!isNetworkAvailable()) return
-            val json = GSON.toJson(bookProgress)
-            val url = getProgressUrl(bookProgress.name, bookProgress.author)
-            WebDav(url, auth, dynamicAuth).upload(json.encodeToByteArray(), "application/json")
+            putProgress(auth, bookProgress)
             onSuccess?.invoke()
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
@@ -835,21 +873,23 @@ object AppWebDavShared {
      *
      * - JSON 解析失败 / 网络异常均返回 null (走 AppLog 记录, 不抛)
      */
-    suspend fun getBookProgress(book: Book): BookProgress? {
+    suspend fun getBookProgress(book: Book): BookProgress? = loadBookProgress(book).getOrNull()
+
+    /** 云端进度: 云端没有 (或内容无法识别) 为成功的 null, 没取到则为失败, 两者不能混为一谈。 */
+    private suspend fun loadBookProgress(book: Book, toast: Boolean = false): Result<BookProgress?> {
+        val auth = authorization ?: return Result.failure(NoStackTraceException("webDav没有配置"))
         val url = getProgressUrl(book.name, book.author)
-        kotlin.runCatching {
-            val auth = authorization ?: return null
-            WebDav(url, auth, dynamicAuth).download().let { byteArray ->
-                val json = byteArray.decodeToString()
-                if (json.isJson()) {
-                    return GSON.fromJsonObject<BookProgress>(json).getOrNull()
-                }
+        return kotlin.runCatching {
+            try {
+                val json = WebDav(url, auth, dynamicAuth).download().decodeToString()
+                if (json.isJson()) GSON.fromJsonObject<BookProgress>(json).getOrNull() else null
+            } catch (e: WebDavException) {
+                if (e.isNotFound) null else throw e
             }
         }.onFailure {
             currentCoroutineContext().ensureActive()
-            AppLog.put("获取书籍进度失败\n${it.message}", it)
+            AppLog.put("获取书籍进度失败\n${it.message}", it, toast)
         }
-        return null
     }
 
     /**
@@ -869,7 +909,12 @@ object AppWebDavShared {
         onSyncEqual: (() -> Unit)? = null,
     ) {
         if (!manual && !AppConfigProviders.get().syncBookProgress) return
-        val progress = getBookProgress(book)
+        if (!isNetworkAvailable()) return
+        // 刚启动就打开书时认证可能还没完成: 等它, 否则这次打开不会比对云端进度
+        ensureAuthorization()
+        if (authorization == null) return
+        // 没取到云端进度时不能当成云端没有: 那样会用本机较旧的进度覆盖云端
+        val progress = loadBookProgress(book, toast = manual).getOrElse { return }
         if (progress == null || progress.durChapterIndex < book.durChapterIndex ||
             (progress.durChapterIndex == book.durChapterIndex && progress.durChapterPos < book.durChapterPos)
         ) {

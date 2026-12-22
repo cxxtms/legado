@@ -26,7 +26,8 @@ class ContentZipWrapper(private val pfd: ParcelFileDescriptor) : ZipFileWrapper 
         var n = 0
         while (n < len) {
             val count = Os.read(pfd.fileDescriptor, b, off + n, len - n)
-            if (count < 0) throw EOFException()
+            // Os.read 到文件尾返回 0 而不是 -1
+            if (count <= 0) throw EOFException()
             n += count
         }
     }
@@ -153,11 +154,12 @@ class ContentZipWrapper(private val pfd: ParcelFileDescriptor) : ZipFileWrapper 
                 Os.lseek(pfd.fileDescriptor, filepos++, OsConstants.SEEK_SET)
                 val b = ByteArray(1)
                 val count = Os.read(pfd.fileDescriptor, b, 0, 1)
-                if (count < 0) -1 else b[0].toInt() and 0xff
+                if (count <= 0) -1 else b[0].toInt() and 0xff
             }
         }
 
         override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
             if (filepos >= end) return -1
             var length = len
             if (length > end - filepos) {
@@ -167,7 +169,7 @@ class ContentZipWrapper(private val pfd: ParcelFileDescriptor) : ZipFileWrapper 
                 Os.lseek(pfd.fileDescriptor, filepos, OsConstants.SEEK_SET)
                 val count = Os.read(pfd.fileDescriptor, b, off, length)
                 if (count > 0) filepos += count
-                count
+                if (count <= 0) -1 else count
             }
         }
 

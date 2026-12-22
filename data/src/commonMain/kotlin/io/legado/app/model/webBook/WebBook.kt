@@ -370,7 +370,11 @@ object WebBook {
                 chapter = bookChapter,
                 coroutineContext = currentCoroutineContext()
             )
-            val res = checkLogin(analyzeUrl, bookSource)
+            val res = checkLogin(
+                analyzeUrl, bookSource,
+                webJs = bookSource.contentRule.webJs,
+                sourceRegex = bookSource.contentRule.sourceRegex,
+            )
             checkRedirect(bookSource, res)
             BookContent.analyzeContent(
                 bookSource = bookSource,
@@ -566,10 +570,16 @@ object WebBook {
         }
     }
 
-    private suspend fun checkLogin(analyzeUrl: AnalyzeUrlCore, bookSource: BookSource) : StrResponse{
+    /** @param webJs 与 [sourceRegex] 为正文规则里的网页脚本与资源嗅探规则, 仅网页加载方式使用 */
+    private suspend fun checkLogin(
+        analyzeUrl: AnalyzeUrlCore,
+        bookSource: BookSource,
+        webJs: String? = null,
+        sourceRegex: String? = null,
+    ): StrResponse {
         var tmp: Throwable? = null
         var res = try {
-                analyzeUrl.getStrResponseAwait()
+                analyzeUrl.getStrResponseAwait(webJs, sourceRegex)
             }catch (e: Throwable){
                 tmp = e
                 null

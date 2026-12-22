@@ -56,6 +56,25 @@ fun SharedPreferences.putFloat(key: String, value: Float) {
     }
 }
 
+/**
+ * 读 Long, 容忍该键以其他数字类型存着。
+ *
+ * 备份的 config.json 不带类型, 恢复时小整数一律写成 Int (见 RestoreShared.putPrefByType),
+ * 直接 getLong 会抛 ClassCastException。
+ */
+fun SharedPreferences.getLongLenient(key: String, defValue: Long): Long = try {
+    getLong(key, defValue)
+} catch (_: ClassCastException) {
+    (all[key] as? Number)?.toLong() ?: defValue
+}
+
+/** 读 Float, 容忍该键以其他数字类型存着, 原因同 [getLongLenient]。 */
+fun SharedPreferences.getFloatLenient(key: String, defValue: Float): Float = try {
+    getFloat(key, defValue)
+} catch (_: ClassCastException) {
+    (all[key] as? Number)?.toFloat() ?: defValue
+}
+
 fun SharedPreferences.remove(key: String) {
     edit {
         remove(key)

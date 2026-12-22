@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
 import androidx.core.content.ContextCompat
-import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -90,7 +89,7 @@ import io.legado.app.ui.book.read.ReaderPlatformProviders
 import io.legado.app.ui.book.read.ReaderScreenModelRegistry
 import io.legado.app.ui.book.read.page.provider.AndroidTextMeasurer
 import io.legado.app.ui.book.read.page.provider.TextMeasurerProviders
-import io.legado.app.ui.book.read.page.readerLayoutTypeface
+import io.legado.app.ui.book.read.page.readerStyledTypeface
 import io.legado.app.ui.book.read.refreshReaderImage
 import io.legado.app.ui.book.source.SourceUiEventBridgeHost
 import io.legado.app.ui.book.video.AndroidVideoPlayPlatformProvider
@@ -633,7 +632,7 @@ class MainActivity : BaseComposeActivity(imageBg = false) {
         TextMeasurerProviders.register { textSizePx, letterSpacingPx, fontPath, weight ->
             AndroidTextMeasurer(TextPaint().apply {
                 isAntiAlias = true
-                typeface = readerMeasureTypeface(fontPath, weight)
+                typeface = readerStyledTypeface(fontPath, weight)
                 textSize = textSizePx
                 letterSpacing = if (textSizePx > 0f) letterSpacingPx / textSizePx else 0f
             })
@@ -930,24 +929,4 @@ class MainActivity : BaseComposeActivity(imageBg = false) {
         }
     }
 
-}
-
-/**
- * 度量字体：[fontPath] = `ReadBookConfig.textFont`，与绘制侧 `loadReaderFontFamily`
- * 同一份字体来源，取同一个字形对象：content 地址取同一份副本，读过文件的一侧登记的标识
- * 未变时两侧都复用已建字形，度量侧不探测文件、不重读字体文件；
- * 空路径 / 加载失败一并回落系统默认字体。
- *
- * [weight]（100..900，由 [ReaderFontWeights] 产出，标题与正文不同档）只作用于默认字体：
- * 自定义字体在绘制侧只注册了一个 `Font`，`FontWeight` 对它不起作用，
- * 故自定义字体成功加载时此处不合成粗体；回落默认字体的分支与绘制侧同字重，
- * 否则「粗体绘制 / 常规度量」会让每行墨迹宽于列盒。
- */
-private fun readerMeasureTypeface(fontPath: String, weight: Int): Typeface {
-    readerLayoutTypeface(fontPath)?.let { return it }
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        Typeface.create(Typeface.SANS_SERIF, weight, false)
-    } else {
-        Typeface.create(Typeface.SANS_SERIF, if (weight >= 700) Typeface.BOLD else Typeface.NORMAL)
-    }
 }

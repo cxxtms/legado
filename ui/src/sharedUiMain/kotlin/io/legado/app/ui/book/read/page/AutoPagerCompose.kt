@@ -135,7 +135,6 @@ class AutoPagerCompose(
 
     /** 揭示进度归零重开（对照原版 onPageChange → autoPager.reset；手动翻页换页后由 delegate 调用） */
     fun reset() {
-        if (isEInkMode) return
         progress = 0f
         lastNanos = systemNanoTime()
     }
@@ -160,10 +159,16 @@ class AutoPagerCompose(
     /** E-Ink：定时整页翻（对照原版 run() + postDelayed 分支） */
     private suspend fun CoroutineScope.eInkLoop() {
         while (isActive) {
-            delay(autoReadSpeedMs())
-            if (!isRunning) return
-            if (isPausing) continue
+            // 倒计时从 lastNanos 起算: 手动翻页 (reset) 或恢复 (resume) 后重新计满一页的时间
+            // (对照原版 reset/resume 的 removeCallbacks + postDelayed)
+            val remainMs = autoReadSpeedMs() - (systemNanoTime() - lastNanos) / 1_000_000
+            if (isPausing || remainMs > 0) {
+                delay(if (isPausing) E_INK_PAUSE_POLL_MS else remainMs)
+                if (!isRunning) return
+                continue
+            }
             if (!turnPage()) return
+            lastNanos = systemNanoTime()
         }
     }
 
@@ -174,11 +179,17 @@ class AutoPagerCompose(
             if (!isRunning) return
             attachToDelegate()
             val now = systemNanoTime()
-            val elapsedMs = (now - lastNanos) / 1_000_000
+            val elapsedMs = (now - lastNanos) / 1_000_000f
             lastNanos = now
+            // 运行中可从"设置"改翻页动画, 模式每拍现取 (对照原版每帧读 readView.isScroll)
+            val scrollNow = viewModel.isScrollPageAnim
+            if (scrollNow != scrollMode) {
+                scrollMode = scrollNow
+                progress = 0f
+            }
             if (isPausing) continue
             // 每页耗时 autoReadSpeed 秒 → 归一化步长
-            val step = elapsedMs.toFloat() / autoReadSpeedMs()
+            val step = elapsedMs / autoReadSpeedMs()
             if (scrollMode) {
                 // 切章装载守卫（对照 [turnPage]）：正文未跟上 durChapterIndex 时暂停推进，
                 // 避免把未装载的占位章滚过去（滚动折算内部会跨章）
@@ -229,4 +240,9 @@ class AutoPagerCompose(
     }
 
     private fun autoReadSpeedMs(): Long = autoReadSpeed().coerceAtLeast(1) * 1000L
+
+    private companion object {
+        /** E-Ink 暂停期间查看是否已恢复的间隔 */
+        const val E_INK_PAUSE_POLL_MS = 200L
+    }
 }

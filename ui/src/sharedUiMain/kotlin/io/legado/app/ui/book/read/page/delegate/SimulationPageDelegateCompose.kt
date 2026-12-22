@@ -323,21 +323,20 @@ class SimulationPageDelegateCompose(
     }
 
     override fun onScroll(x: Float, y: Float) {
-        // 与 app 端 SimulationPageDelegate.onTouch ACTION_MOVE 对应
-        // 调整 touchY 模拟页脚位置（app 端在 onTouch ACTION_MOVE 内处理）
-        if (isMoved) {
-            if ((startY > viewHeight / 3 && startY < viewHeight * 2 / 3) ||
-                mDirection == PageDirectionShared.PREV
-            ) {
-                touchY = viewHeight.toFloat()
-            }
-            if (startY > viewHeight / 3 && startY < viewHeight / 2 &&
-                mDirection == PageDirectionShared.NEXT
-            ) {
-                touchY = 1f
-            }
-        }
+        // 与 app 端 SimulationPageDelegate.onTouch ACTION_MOVE 对应: 先由基类记录触摸点,
+        // 再调整 touchY 模拟页脚位置 (顺序反过来会被基类的 touchY = y 覆盖)
         super.onScroll(x, y)
+        if (!isMoved) return
+        if ((startY > viewHeight / 3 && startY < viewHeight * 2 / 3) ||
+            mDirection == PageDirectionShared.PREV
+        ) {
+            touchY = viewHeight.toFloat()
+        }
+        if (startY > viewHeight / 3 && startY < viewHeight / 2 &&
+            mDirection == PageDirectionShared.NEXT
+        ) {
+            touchY = 1f
+        }
     }
 
     override fun setDirection(direction: PageDirectionShared) {

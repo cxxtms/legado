@@ -226,6 +226,12 @@ object BookChapterList {
                         )
                     }
                 }
+                // 入库后只能按 book.tocUrl 还原相对地址; 目录页跳转过或在别的目录下时结果不同, 直接存完整地址
+                val isTitleAsUrl = bookChapter.isVolume && bookChapter.url.startsWith(bookChapter.title)
+                val chapterUrl = bookChapter.getAbsoluteURL(redirectUrl)
+                if (!isTitleAsUrl && chapterUrl != bookChapter.getAbsoluteURL(book)) {
+                    bookChapter.url = chapterUrl
+                }
                 if (bookChapter.title.isNotEmpty()) {
                     if (analyzeRule.getString(vipRule).isTrue()) {
                         bookChapter.isVip = true

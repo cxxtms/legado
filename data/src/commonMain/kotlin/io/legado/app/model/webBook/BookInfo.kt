@@ -75,7 +75,7 @@ object BookInfo {
         if (!infoRule.name.isNullOrBlank()) {
             currentCoroutineContext().ensureActive()
             SourceDebugLoggers.log(bookSource.bookSourceUrl, "┌获取书名")
-            analyzeRule.getString(infoRule.name).let {
+            analyzeRule.getString(infoRule.name).trim().let {
                 if (it.isNotEmpty() && (mCanReName || book.name.isEmpty())) {
                     book.name = it
                 }
@@ -85,7 +85,7 @@ object BookInfo {
         if (!infoRule.author.isNullOrBlank()) {
             currentCoroutineContext().ensureActive()
             SourceDebugLoggers.log(bookSource.bookSourceUrl, "┌获取作者")
-            analyzeRule.getString(infoRule.author).let {
+            analyzeRule.getString(infoRule.author).trim().let {
                 if (it.isNotEmpty() && (mCanReName || book.author.isEmpty())) {
                     book.author = it
                 }
@@ -97,7 +97,7 @@ object BookInfo {
             SourceDebugLoggers.log(bookSource.bookSourceUrl, "┌获取分类")
             try {
                 analyzeRule.getStringList(infoRule.kind)?.joinToString(",")?.let {
-                    book.kind = it
+                    if (it.isNotEmpty()) book.kind = it
                     SourceDebugLoggers.log(bookSource.bookSourceUrl, "└${it}")
                 } ?: SourceDebugLoggers.log(bookSource.bookSourceUrl, "└")
             } catch (e: Exception) {
@@ -112,7 +112,7 @@ object BookInfo {
             try {
                 val wordCount = analyzeRule.getStringList(infoRule.wordCount)
                     ?.joinToString(",") { wordCountFormat(it) }
-                book.wordCount = wordCount
+                if (!wordCount.isNullOrEmpty()) book.wordCount = wordCount
                 SourceDebugLoggers.log(bookSource.bookSourceUrl, "└${wordCount.orEmpty()}")
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
@@ -125,7 +125,7 @@ object BookInfo {
             SourceDebugLoggers.log(bookSource.bookSourceUrl, "┌获取最新章节")
             try {
                 analyzeRule.getString(infoRule.lastChapter).let {
-                    book.latestChapterTitle = it
+                    if (it.isNotEmpty()) book.latestChapterTitle = it
                     SourceDebugLoggers.log(bookSource.bookSourceUrl, "└${it}")
                 }
             } catch (e: Exception) {
@@ -139,7 +139,7 @@ object BookInfo {
             SourceDebugLoggers.log(bookSource.bookSourceUrl, "┌获取简介")
             try {
                 HtmlFormatter.formatKeepRichTags(analyzeRule.getString(infoRule.intro)).let {
-                    book.intro = it
+                    if (it.isNotEmpty()) book.intro = it
                     SourceDebugLoggers.log(bookSource.bookSourceUrl, "└${it}")
                 }
             } catch (e: Exception) {

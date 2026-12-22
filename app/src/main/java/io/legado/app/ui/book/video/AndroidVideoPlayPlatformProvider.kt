@@ -15,10 +15,12 @@ import android.graphics.drawable.Icon
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.util.Rational
 import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.TextureView
+import android.view.WindowManager
 import androidx.annotation.DrawableRes
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,6 +41,8 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -157,9 +161,17 @@ class AndroidVideoPlayPlatformProvider(
     /** 栈顶视频控制目标，与 Activity 的小窗状态及前后台暂停目标独立。 */
     private var pipController: AndroidVideoPlayerController? = null
 
+    /**
+     * 退后台要暂停的播放器: 最近一次可见的那个, 到它释放为止。
+     * 不能用 [activeController]: Activity 先 onPause 后 onStop, 页面在 onPause 就已转为不可见
+     * 并清空 [activeController], 等 [onActivityStopped] 执行时已无人可暂停, 按 home/关小窗后照样出声。
+     */
+    private var stopTarget: AndroidVideoPlayerController? = null
+
     override fun onControllerVisible(controller: VideoPlayerController?) {
         if (controller is AndroidVideoPlayerController) {
             activeController = controller
+            stopTarget = controller
             refreshPipParams(controller)
         }
     }
@@ -185,6 +197,7 @@ class AndroidVideoPlayPlatformProvider(
     private fun onControllerReleased(controller: AndroidVideoPlayerController) {
         if (activeController === controller) onControllerInvisible(controller)
         if (pipController === controller) pipController = null
+        if (stopTarget === controller) stopTarget = null
     }
 
     /** 本次小窗请求的结算回调 (进入结果送达时调用并作废); null = 没有请求在飞。 */
@@ -316,7 +329,7 @@ class AndroidVideoPlayPlatformProvider(
      *  activity 完全不可见即暂停, 不区分来源。小窗挂在前台期间 activity 只 pause
      *  不 stop, 小窗播放不受影响; 关小窗/按 home/切后台都落到这里。 */
     internal fun onActivityStopped() {
-        activeController?.pause()
+        stopTarget?.pause()
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
@@ -540,6 +553,7 @@ class AndroidVideoPlayPlatformProvider(
                 // 离开视频页释放外部视频读句柄, 并解除方向锁
                 ExternalVideoHandle.release()
                 releaseFullscreenOrientation()
+                releaseWindowBrightness()
             }
         }
     }
@@ -572,8 +586,9 @@ class AndroidVideoPlayPlatformProvider(
                 onPlayPause = { androidController.playPause() },
                 seekTo = { androidController.player.seekTo(it) },
                 readBrightness = {
-                    val a = activity.window.attributes
-                    if (a.screenBrightness <= 0f) 0f else a.screenBrightness
+                    // 负值 = 窗口没有单独设过亮度, 跟随系统: 从系统当前亮度起调, 否则一划就先变黑
+                    activity.window.attributes.screenBrightness.takeIf { it >= 0f }
+                        ?: systemBrightness()
                 },
                 writeBrightness = { value ->
                     activity.window.attributes = activity.window.attributes.apply {
@@ -611,6 +626,22 @@ class AndroidVideoPlayPlatformProvider(
         }
     }
 
+    /** 系统当前亮度 (0..1), 读不到按一半算。 */
+    private fun systemBrightness(): Float {
+        val value = Settings.System.getInt(
+            activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS, -1,
+        )
+        return if (value < 0) 0.5f else (value / 255f).coerceIn(0f, 1f)
+    }
+
+    /** 离开视频页时恢复跟随系统亮度: 单 Activity 下窗口亮度会一直带到其他页面。 */
+    private fun releaseWindowBrightness() {
+        if (activity.window.attributes.screenBrightness < 0f) return
+        activity.window.attributes = activity.window.attributes.apply {
+            screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        }
+    }
+
     /** 离开视频页时解除方向锁。 */
     internal fun releaseFullscreenOrientation() {
         activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -624,7 +655,17 @@ internal class AndroidVideoPlayerController(
     private val onPlaybackEnded: () -> Unit,
     private val onReleased: (AndroidVideoPlayerController) -> Unit,
 ) : VideoPlayerController {
-    val player: ExoPlayer = ExoPlayerHelper.createHttpExoPlayer(activity)
+    // 音频焦点由播放器自己管: 开播时让朗读/音乐停下, 来电等被抢走时暂停; 拔耳机时暂停, 不外放
+    val player: ExoPlayer = ExoPlayerHelper.createHttpExoPlayer(activity).apply {
+        setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build(),
+            !AppConfig.ignoreAudioFocus,
+        )
+        setHandleAudioBecomingNoisy(true)
+    }
     private var bound = false
 
     /** 当前真实渲染面 (由 RenderSurface 接管); 画中画源矩形与参数只按这一份归属取。 */
@@ -770,10 +811,8 @@ internal class AndroidVideoPlayerController(
             if (retried) return
             val sourceType = error is ExoPlaybackException &&
                 error.type == ExoPlaybackException.TYPE_SOURCE
-            // 由书进入的口径逐字不变: 只把源类错误摆到页面上 (非源错误多为可自愈抖动,
-            // 原版只写日志)。直投必须全报: retryOnPlayError 在直投恒 false, 什么错都到不了
-            // “重新装载”, 不报就是一圈永不落地的转圈 + 连「重新加载」入口都没有
-            if (!sourceType && !screenModel.shared.isDirect) return
+            // 所有错误都要摆到页面上: 出错后播放器停在 IDLE, 不会自己恢复,
+            // 不报就是一圈永不落地的转圈, 也没有「重新加载」入口
             val message = if (!sourceType) {
                 "视频播放出错"
             } else {

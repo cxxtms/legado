@@ -127,12 +127,13 @@ object TextMeasurerProviders {
 }
 
 /**
- * 度量器工厂：[fontPath] 为 `ReadBookConfig.textFont`（自定义字体文件绝对路径，空 = 默认字体），
+ * 度量器工厂：[fontPath] 为 `ReadBookConfig.textFont`（自定义字体文件绝对路径；未选字体文件时是
+ * `systemReaderFontPath` 给出的系统字体标识，空 = 默认字体），
  * [weight] 为 100..900 字重（见 [ReaderFontWeights]，标题与正文字重不同）。
  *
  * 实现必须与绘制侧 `loadReaderFontFamily` 读同一个文件、失败时回落同一个默认字体，
- * 且**字重的取舍也要与绘制侧一致**：自定义字体只注册了一个字形，绘制侧的 `FontWeight`
- * 对它不起作用，故度量侧此时必须忽略 [weight]；默认字体则按 [weight] 取面。
+ * 且**字重的取舍也要与绘制侧一致**：安卓两侧都由 `readerStyledTypeface` 按 [weight] 取字形，
+ * 自定义字体同样有粗细；其余平台的自定义字体只有一个字形，度量侧须忽略 [weight]。
  * 否则「A 字重量度 / B 字形绘制」会让正文行尾溢出、字距错乱。
  */
 typealias TextMeasurerFactory =

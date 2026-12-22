@@ -180,7 +180,7 @@ open class AnalyzeUrlCore(
         resolvedExploreOptions = resolution.options
         optionSelectionsInvalidated = resolution.selectionInvalidated
         //替换参数: 复用同一次扫描的段边界，不再从每个声明重扫全文。
-        tmpUrl = replaceKeyPageJs(replaceDynamicOptions(tmpUrl, resolution, segments))
+        tmpUrl = replacePageList(replaceKeyPageJs(replaceDynamicOptions(tmpUrl, resolution, segments)))
         //处理URL
         analyzeUrl()
     }
@@ -208,7 +208,8 @@ open class AnalyzeUrlCore(
         var result = tmpUrl
         var start = 0
         fun useSegment(end: Int) {
-            tmpUrl.substring(start, end).trim().takeIf { it.isNotEmpty() }?.let { result = it }
+            tmpUrl.substring(start, end).trim().takeIf { it.isNotEmpty() }
+                ?.let { result = it.replace("@result", result) }
         }
         // Pattern.matcher → Regex.findAll: match.range.first 对应 matcher.start(),
         // match.range.last + 1 对应 matcher.end(), groups[n]?.value 对应 group(n) (null 若组未参与匹配)
@@ -239,6 +240,15 @@ open class AnalyzeUrlCore(
             }
         }
         return curRuleUrl
+    }
+
+    /** `<第1页,第2页,…>` 按页码取一项, 超出取最后一项, 如 `/list<,_{{page}}>.html` 的第 1 页是 `/list.html`。 */
+    private fun replacePageList(ruleUrl: String): String {
+        val page = variables?.get(AppConst.JsVarName.PAGE) as? Int ?: return ruleUrl
+        return pageListPattern.replace(ruleUrl) { match ->
+            val pages = match.groupValues[1].split(",")
+            pages[(page - 1).coerceIn(0, pages.lastIndex)].trim()
+        }
     }
 
     /**
@@ -302,6 +312,8 @@ open class AnalyzeUrlCore(
         // 空字符串早返回，避免不必要的编译执行开销
         if (jsStr.isBlank()) return null
         val bindings = buildScriptBindings { bindings ->
+            // 书源脚本会直接判断这几个变量, 没有值时也要存在, 否则报"未定义"
+            legacyVariables.forEach { bindings[it.key] = null }
             variables?.forEach { (k, v) -> bindings[k.key] = v }
             bindings["java"] = this
             // 响应阶段(loginCheckJs/请求头 JS)需要"当前请求 URL"，所以优先用 url；
@@ -344,14 +356,17 @@ open class AnalyzeUrlCore(
     /**
      * 访问网站,返回StrResponse
      */
-    suspend fun getStrResponseAwait(
+    open suspend fun getStrResponseAwait(
         jsStr: String? = null,
         sourceRegex: String? = null,
         allowWebView: Boolean = true,
     ): StrResponse {
         getByteArrayIfDataUri()?.let { return StrResponse(url, it.toHexString()) }
-        return withSourceOperationTimeout {
-            concurrentRateLimiter.withLimit {
+        // 带 type 的地址取的是二进制内容 (字体、加密正文等), 以十六进制文本交给规则
+        if (type != null) return StrResponse(url, getByteArrayAwait().toHexString())
+        return concurrentRateLimiter.withLimit {
+            // 轮到本次请求才开始计时: 书源限制访问频率时, 排队可能比请求本身还久
+            withSourceOperationTimeout {
                 setCookie()
                 try {
                     if (option?.useWebView == true && allowWebView) {
@@ -454,44 +469,49 @@ open class AnalyzeUrlCore(
     /**
      * 访问网站,返回Response
      */
-    suspend fun getResponseAwait(): KmpResponse =
-        withSourceOperationTimeout { sourceResponseCall { it } }
+    suspend fun getResponseAwait(): KmpResponse = sourceResponseCall(timeLimit) { it }
 
     /**
      * 书源请求公共路径: 限流排队/setCookie/统一请求配置/saveCookie, 最终响应体由 [consume]
      * 在回调内读取 (取消可中断), raw 响应本身不关闭交调用方。
      */
-    private suspend fun <T> sourceResponseCall(consume: (KmpResponse) -> T): T =
+    private suspend fun <T> sourceResponseCall(defaultMillis: Long, consume: (KmpResponse) -> T): T =
         concurrentRateLimiter.withLimit {
-            setCookie()
-            try {
-                getClient().newCallConsume(option?.retry ?: 0, {
-                    addHeaders(headerMap)
-                    tagKmp(String::class, rawUrl)
-                    configureRequest()
-                }, consume)
-            } finally {
-                saveCookie()
+            val limitMillis = operationLimit(defaultMillis)
+            withSourceOperationTimeout(limitMillis) {
+                setCookie()
+                try {
+                    getClient(limitMillis).newCallConsume(option?.retry ?: 0, {
+                        addHeaders(headerMap)
+                        tagKmp(String::class, rawUrl)
+                        configureRequest()
+                    }, consume)
+                } finally {
+                    saveCookie()
+                }
             }
         }
 
     /**
-     * 一次书源操作的总剩余预算: 显式 callTimeout 在 1..timeLimit 内则保留,
-     * 未设/0(不限)/超上限收口为 timeLimit (15s)。
+     * 本次请求的总时限 (毫秒), 0 为不限。调用方给了时限的按其要求:
+     * 语音合成可能几十秒才出声 (readTimeout), 整本书下载不限时 (callTimeout = 0)。
      */
-    private suspend fun <T> withSourceOperationTimeout(block: suspend () -> T): T =
-        withSourceRequestTimeout(callTimeout?.takeIf { it in 1..timeLimit } ?: timeLimit, block)
+    private fun operationLimit(defaultMillis: Long): Long = callTimeout
+        ?: readTimeout?.let { max(downloadTimeLimit, it * 2) }
+        ?: defaultMillis
 
-    private fun getClient(): KmpHttpClient {
+    private suspend fun <T> withSourceOperationTimeout(
+        limitMillis: Long = operationLimit(timeLimit),
+        block: suspend () -> T,
+    ): T = if (limitMillis > 0) withSourceRequestTimeout(limitMillis, block) else block()
+
+    private fun getClient(limitMillis: Long = operationLimit(timeLimit)): KmpHttpClient {
         val client = OkHttpProxyClientProviders.get().getProxyClient(proxy)
-        if (readTimeout == null && callTimeout == null) return client
+        // 共享客户端的整体上限更长, 默认时限由 [withSourceOperationTimeout] 控制, 不必另建客户端
+        if (readTimeout == null && limitMillis == timeLimit) return client
         return client.newBuilder().apply {
-            // call 整体上限收口到书源操作上限 timeLimit; 显式 callTimeout 更短则保留
-            readTimeout?.let {
-                readTimeout(it.milliseconds)
-                callTimeout(timeLimit.milliseconds)
-            }
-            callTimeout?.let { callTimeout(it.coerceAtMost(timeLimit).milliseconds) }
+            readTimeout?.let { readTimeout(it.milliseconds) }
+            callTimeout(limitMillis.milliseconds)
         }.build()
     }
 
@@ -508,9 +528,8 @@ open class AnalyzeUrlCore(
     /**
      * 访问网站,返回ByteArray
      */
-    suspend fun getByteArrayAwait(): ByteArray = getByteArrayIfDataUri() ?: withSourceOperationTimeout {
-        sourceResponseCall { response -> response.body.bytes().also { response.close() } }
-    }
+    suspend fun getByteArrayAwait(): ByteArray = getByteArrayIfDataUri()
+        ?: sourceResponseCall(downloadTimeLimit) { response -> response.body.bytes().also { response.close() } }
 
     fun getByteArray(): ByteArray = runBlockingInScope(coroutineContext) { getByteArrayAwait() }
 
@@ -518,7 +537,8 @@ open class AnalyzeUrlCore(
      * 访问网站,返回InputStream
      */
     suspend fun getInputStreamAwait(): InputStream =
-        getByteArrayIfDataUri()?.toInputStream() ?: getResponseAwait().body.byteStreamAsInput()
+        getByteArrayIfDataUri()?.toInputStream()
+            ?: sourceResponseCall(downloadTimeLimit) { it }.body.byteStreamAsInput()
 
     fun getInputStream(): InputStream = runBlockingInScope(coroutineContext) { getInputStreamAwait() }
 
@@ -613,6 +633,18 @@ open class AnalyzeUrlCore(
         // Pattern → Regex: AppPattern.urlParamPattern 本身是 Regex (commonMain),
         // 原 .toPattern() 返回 java.util.regex.Pattern (JVM-only), commonMain 不可用, 直接用 Regex
         val paramPattern: Regex = AppPattern.urlParamPattern
+
+        private val pageListPattern = Regex("<([^<>]*,[^<>]*)>")
+
+        private val legacyVariables = listOf(
+            AppConst.JsVarName.KEY,
+            AppConst.JsVarName.PAGE,
+            AppConst.JsVarName.SPEAK_TEXT,
+            AppConst.JsVarName.SPEAK_SPEED,
+        )
+
+        /** 图片、字体、整本书等文件的下载时限 (毫秒), 含读完内容; 比网页长, 慢网下 15 秒下不完。 */
+        private const val downloadTimeLimit = 60_000L
     }
 
     class UrlOption {

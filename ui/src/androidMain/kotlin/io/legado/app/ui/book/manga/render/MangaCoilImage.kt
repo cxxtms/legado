@@ -32,16 +32,13 @@ import coil3.asDrawable
 import coil3.gif.MovieDrawable
 import coil3.memory.MemoryCache
 import coil3.request.CachePolicy
-import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.size.ScaleDrawable
-import coil3.size.Size
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookSource
 import io.legado.app.help.glide.progress.ProgressManager
 import io.legado.app.help.image.mangaPageCacheKey
 import io.legado.app.help.image.mangaPageProgressKey
-import io.legado.app.model.manga.MangaModel
 import io.legado.app.ui.book.manga.LocalMangaGifSlot
 import io.legado.app.ui.book.manga.config.MangaColorFilterConfig
 import io.legado.app.ui.book.manga.entities.MangaCellState
@@ -287,13 +284,9 @@ fun MangaCoilImage(
                 return@LaunchedEffect
             }
             state = MangaCoilState.Loading
-            val request = ImageRequest.Builder(context)
-                .data(MangaModel(url, book, source))
-                .memoryCacheKey(mangaPageCacheKey(book, url, source))
-                // 磁盘缓存禁用 (loadManga 已自管 BookHelp 磁盘缓存)；重试跳过内存缓存读但仍写回
+            val request = mangaPageRequestAndroid(context, url, book, source)
+                // 重试必须重取重写: 读关写开 (WRITE_ONLY)
                 .memoryCachePolicy(if (retryTick > 0) CachePolicy.WRITE_ONLY else CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.DISABLED)
-                .size(Size.ORIGINAL)
                 .build()
             val result = try {
                 imageLoader.execute(request)

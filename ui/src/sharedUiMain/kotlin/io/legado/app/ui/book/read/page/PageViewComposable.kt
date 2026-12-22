@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
@@ -190,6 +191,7 @@ fun PageViewComposable(
                     textPage = textPage,
                     readTipConfig = readTipConfig,
                     textColor = style.tipColor,
+                    fontFamily = style.fonts.tip,
                     batteryLevel = batteryLevel,
                     clockText = clockText,
                     bookName = bookName,
@@ -247,6 +249,7 @@ fun PageViewComposable(
                     textPage = textPage,
                     readTipConfig = readTipConfig,
                     textColor = style.tipColor,
+                    fontFamily = style.fonts.tip,
                     batteryLevel = batteryLevel,
                     clockText = clockText,
                     bookName = bookName,
@@ -341,6 +344,7 @@ private fun HeaderTip(
     textPage: TextPage?,
     readTipConfig: ReadTipConfigShared,
     textColor: Color,
+    fontFamily: FontFamily,
     batteryLevel: Int,
     clockText: String,
     bookName: String,
@@ -364,6 +368,7 @@ private fun HeaderTip(
             },
             textPage = textPage,
             textColor = textColor,
+            fontFamily = fontFamily,
             batteryLevel = batteryLevel,
             clockText = clockText,
             bookName = bookName,
@@ -412,6 +417,7 @@ private fun TipBar(
     slots: List<Int>,
     textPage: TextPage?,
     textColor: Color,
+    fontFamily: FontFamily,
     batteryLevel: Int,
     clockText: String,
     bookName: String,
@@ -451,6 +457,7 @@ private fun TipBar(
                     tipType = slots[0],
                     textPage = textPage,
                     textColor = textColor,
+                    fontFamily = fontFamily,
                     batteryLevel = batteryLevel,
                     clockText = clockText,
                     bookName = bookName,
@@ -463,6 +470,7 @@ private fun TipBar(
                     tipType = slots[2],
                     textPage = textPage,
                     textColor = textColor,
+                    fontFamily = fontFamily,
                     batteryLevel = batteryLevel,
                     clockText = clockText,
                     bookName = bookName,
@@ -476,6 +484,7 @@ private fun TipBar(
                 tipType = slots[1],
                 textPage = textPage,
                 textColor = textColor,
+                fontFamily = fontFamily,
                 batteryLevel = batteryLevel,
                 clockText = clockText,
                 bookName = bookName,
@@ -502,6 +511,7 @@ private fun FooterTip(
     textPage: TextPage?,
     readTipConfig: ReadTipConfigShared,
     textColor: Color,
+    fontFamily: FontFamily,
     batteryLevel: Int,
     clockText: String,
     bookName: String,
@@ -530,6 +540,7 @@ private fun FooterTip(
             },
             textPage = textPage,
             textColor = textColor,
+            fontFamily = fontFamily,
             batteryLevel = batteryLevel,
             clockText = clockText,
             bookName = bookName,
@@ -560,6 +571,7 @@ private fun TipSlot(
     tipType: Int,
     textPage: TextPage?,
     textColor: Color,
+    fontFamily: FontFamily,
     batteryLevel: Int,
     clockText: String,
     bookName: String,
@@ -602,6 +614,7 @@ private fun TipSlot(
                 Text(
                     text = clockText,
                     color = textColor,
+                    fontFamily = fontFamily,
                     fontSize = READ_TIP_TEXT_SIZE_SP.sp,
                     lineHeight = (READ_TIP_TEXT_SIZE_SP * 1.6f).sp,
                     maxLines = 1,
@@ -618,6 +631,7 @@ private fun TipSlot(
             Text(
                 text = text,
                 color = textColor,
+                fontFamily = fontFamily,
                 fontSize = READ_TIP_TEXT_SIZE_SP.sp,
                 // 行高显式锁定 1.6 倍字号（与布局占位子节点的 wrap 高度测量同一口径）：
                 // 不继承 LocalTextStyle 默认行高，任何字体/平台/边距配置下文本都装进稳定
@@ -833,6 +847,7 @@ fun ScrollPageView(
                     textPage = textPage,
                     readTipConfig = readTipConfig,
                     textColor = style.tipColor,
+                    fontFamily = style.fonts.tip,
                     batteryLevel = batteryLevel,
                     clockText = clockText,
                     bookName = bookName,
@@ -925,6 +940,7 @@ fun ScrollPageView(
                     textPage = textPage,
                     readTipConfig = readTipConfig,
                     textColor = style.tipColor,
+                    fontFamily = style.fonts.tip,
                     batteryLevel = batteryLevel,
                     clockText = clockText,
                     bookName = bookName,

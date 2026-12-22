@@ -7,7 +7,7 @@ import java.lang.reflect.InvocationTargetException
 /**
  * 生成代码用的参数 coercion / 重载评分辅助, 语义逐条对齐 JavaObjectBridge 反射路径:
  *
- * - 数值: coerceArgs 对 null+primitive 传 0, 非 Number 抛裸 ClassCastException
+ * - 数值: coerceArgs 对 null+primitive 传 0, 数字字符串按数值解析 ([JsNumbers]), 其余抛裸 ClassCastException
  * - Boolean/Char: null 或不可转形态对齐 invoke 的 "argument type mismatch" (IAE)
  * - String: coerceValue 兜底 value.toString()
  * - ByteArray/Array<String>: coerceToArray 的 List/数组 -> 目标数组转换;
@@ -24,43 +24,43 @@ import java.lang.reflect.InvocationTargetException
 object JsCoerce {
 
     @JvmStatic
-    fun toInt(v: Any?): Int = if (v == null) 0 else (v as Number).toInt()
+    fun toInt(v: Any?): Int = if (v == null) 0 else JsNumbers.toNumber(v).toInt()
 
     @JvmStatic
-    fun toLong(v: Any?): Long = if (v == null) 0L else (v as Number).toLong()
+    fun toLong(v: Any?): Long = if (v == null) 0L else JsNumbers.toNumber(v).toLong()
 
     @JvmStatic
-    fun toShort(v: Any?): Short = if (v == null) 0 else (v as Number).toShort()
+    fun toShort(v: Any?): Short = if (v == null) 0 else JsNumbers.toNumber(v).toShort()
 
     @JvmStatic
-    fun toByte(v: Any?): Byte = if (v == null) 0 else (v as Number).toByte()
+    fun toByte(v: Any?): Byte = if (v == null) 0 else JsNumbers.toNumber(v).toByte()
 
     @JvmStatic
-    fun toFloat(v: Any?): Float = if (v == null) 0f else (v as Number).toFloat()
+    fun toFloat(v: Any?): Float = if (v == null) 0f else JsNumbers.toNumber(v).toFloat()
 
     @JvmStatic
-    fun toDouble(v: Any?): Double = if (v == null) 0.0 else (v as Number).toDouble()
+    fun toDouble(v: Any?): Double = if (v == null) 0.0 else JsNumbers.toNumber(v).toDouble()
 
     // 可空包装数值: 对齐 coerceValue 的 boxed 分支 ((value as Number).toXxx(),
     // 非 Number 抛裸 CCE)。选择阶段的"boxed 只认精确包装类"由 guard 表达, 与 coercion 解耦。
 
     @JvmStatic
-    fun toIntOrNull(v: Any?): Int? = if (v == null) null else (v as Number).toInt()
+    fun toIntOrNull(v: Any?): Int? = if (v == null) null else JsNumbers.toNumber(v).toInt()
 
     @JvmStatic
-    fun toLongOrNull(v: Any?): Long? = if (v == null) null else (v as Number).toLong()
+    fun toLongOrNull(v: Any?): Long? = if (v == null) null else JsNumbers.toNumber(v).toLong()
 
     @JvmStatic
-    fun toShortOrNull(v: Any?): Short? = if (v == null) null else (v as Number).toShort()
+    fun toShortOrNull(v: Any?): Short? = if (v == null) null else JsNumbers.toNumber(v).toShort()
 
     @JvmStatic
-    fun toByteOrNull(v: Any?): Byte? = if (v == null) null else (v as Number).toByte()
+    fun toByteOrNull(v: Any?): Byte? = if (v == null) null else JsNumbers.toNumber(v).toByte()
 
     @JvmStatic
-    fun toFloatOrNull(v: Any?): Float? = if (v == null) null else (v as Number).toFloat()
+    fun toFloatOrNull(v: Any?): Float? = if (v == null) null else JsNumbers.toNumber(v).toFloat()
 
     @JvmStatic
-    fun toDoubleOrNull(v: Any?): Double? = if (v == null) null else (v as Number).toDouble()
+    fun toDoubleOrNull(v: Any?): Double? = if (v == null) null else JsNumbers.toNumber(v).toDouble()
 
     @JvmStatic
     fun toBooleanArg(v: Any?): Boolean = when (v) {

@@ -22,6 +22,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.serializer
 import kotlin.math.ceil
 
@@ -127,12 +128,15 @@ object AnyMapSerializer : KSerializer<Map<String, Any?>> {
                 p.isString -> p.content
                 p.booleanOrNull != null -> p.booleanOrNull!!
                 p.contentOrNull != null -> {
-                    // 复刻原 MapDeserializerDoubleAsIntFix: 数字统一先取 double,
-                    // toLong 截断后若 ceil(double) == long 视为整值 → Long, 否则保留 Double
-                    // (3.0 → 3L, 3.5 → 3.5, 10 → 10L)。longOrNull 对 "3.0" 解析不出 Long,
-                    // 不能作为整值判据
+                    // 复刻原 MapDeserializerDoubleAsIntFix: 整值 → Long, 否则保留 Double
+                    // (3.0 → 3L, 3.5 → 3.5, 10 → 10L)。
+                    // 整数字面量必须直接取 Long: 经 double 中转会丢 2^53 以上的末几位
+                    // (19 位书籍/段评 id); "3.0" 取不出 Long, 再按 double 判整值
+                    val exactLong = p.longOrNull
                     val double = p.doubleOrNull
-                    if (double != null) {
+                    if (exactLong != null) {
+                        exactLong
+                    } else if (double != null) {
                         val long = double.toLong()
                         if (ceil(double) == long.toDouble()) long else double
                     } else {

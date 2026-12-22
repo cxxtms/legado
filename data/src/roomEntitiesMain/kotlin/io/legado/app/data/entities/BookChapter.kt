@@ -152,14 +152,17 @@ data class BookChapter(
         return displayTitle
     }
 
-    fun getAbsoluteURL(book: Book): String {
+    fun getAbsoluteURL(book: Book): String = getAbsoluteURL(book.tocUrl)
+
+    /** @param pageUrl 本章链接所在的目录页地址 */
+    fun getAbsoluteURL(pageUrl: String): String {
         //二级目录解析的卷链接为空 返回目录页的链接
-        if (url.startsWith(title) && isVolume) return book.tocUrl
+        if (url.startsWith(title) && isVolume) return pageUrl
         if (url.isDataUrl()) return url
         // Pattern.matcher → Regex.find: match.range.first 对应 matcher.start(), match.range.last + 1 对应 matcher.end()
         val urlMatch = AnalyzeUrlCore.paramPattern.find(url)
         val urlBefore = urlMatch?.let { url.substring(0, it.range.first) } ?: url
-        val urlAbsoluteBefore = NetworkUtils.getAbsoluteURL(book.tocUrl, urlBefore)
+        val urlAbsoluteBefore = NetworkUtils.getAbsoluteURL(pageUrl, urlBefore)
         return if (urlBefore.length == url.length) {
             urlAbsoluteBefore
         } else {

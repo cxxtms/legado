@@ -98,7 +98,7 @@ object RestoreShared {
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
-            AppLog.put("$fileName 解析出错, 已跳过该表\n${t.message}", t, tag = TAG)
+            AppLog.put("$fileName 解析出错, 已跳过该表\n${t.message}", t, toast = true, tag = TAG)
             null
         }
     }
@@ -115,7 +115,7 @@ object RestoreShared {
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
-            AppLog.put("servers.json 解析出错, 已跳过该表\n${t.message}", t, tag = TAG)
+            AppLog.put("servers.json 解析出错, 已跳过该表\n${t.message}", t, toast = true, tag = TAG)
             null
         }
     }
@@ -166,7 +166,7 @@ object RestoreShared {
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
-            AppLog.put("readRecord.json 解析出错, 已跳过该表\n${t.message}", t, tag = TAG)
+            AppLog.put("readRecord.json 解析出错, 已跳过该表\n${t.message}", t, toast = true, tag = TAG)
             null
         }
     }

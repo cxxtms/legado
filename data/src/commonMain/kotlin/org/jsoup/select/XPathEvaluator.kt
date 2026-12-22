@@ -1,647 +1,727 @@
 package org.jsoup.select
 
+import com.fleeksoft.ksoup.nodes.Comment
+import com.fleeksoft.ksoup.nodes.DataNode
+import com.fleeksoft.ksoup.nodes.Document
 import com.fleeksoft.ksoup.nodes.Element
 import com.fleeksoft.ksoup.nodes.Node
 import com.fleeksoft.ksoup.nodes.TextNode
 import com.fleeksoft.ksoup.select.Elements as KsElements
 import io.legado.app.exception.NoStackTraceException
-import io.legado.app.utils.scan.BalanceScan
-import kotlin.reflect.KClass
+import io.legado.app.exception.RegexTimeoutException
+import io.legado.app.utils.RuleRegexes
 
 /**
- * Lightweight XPath evaluator for ksoup
- * Supports basic XPath 1.0 patterns used in legado book sources
+ * 书源 XPath 求值: XPath 1.0 + 原版所用 JsoupXpath 的扩展写法。
+ *
+ * 现有书源都按 JsoupXpath 编写, 与规范有出入时以它为准:
+ * - 绝对路径以传入的元素为根, 不跳回整页: 列表条目里的 `//a` 只在该条目内查找, 且包含条目自身。
+ * - 节点测试 `text()` `node()` `comment()` 之外还有 `html()` `outerHtml()` `allText()` `num()`。
+ * - 运算符 `^=` `$=` `*=` `~=` `!~` (开头/结尾/包含/正则匹配/正则不匹配)。
+ * - 轴 `following-sibling-one` `preceding-sibling-one`, 负数序号 `[-1]` 从末尾数。
+ *
+ * 语法错误与不认识的函数一律抛 [NoStackTraceException], 不静默当作"没有数据"或"全部命中"。
  */
-class XPathEvaluator {
+object XPathEvaluator {
 
-    companion object {
-        fun evaluate(xpath: String, element: Element): List<Node> {
-            val evaluator = XPathEvaluator()
-            return evaluator.eval(xpath, element)
-        }
+    /** 求值结果的一项: 节点, 或取出的字符串 (属性值、html() 等)。 */
+    sealed interface Item {
+        data class OfNode(val node: Node) : Item
+        data class OfAttribute(val owner: Element, val name: String) : Item
+        data class OfText(val owner: Element, val text: String) : Item
+    }
 
-        fun evaluateElements(xpath: String, element: Element): KsElements {
-            val result = evaluate(xpath, element)
-            return KsElements(result.filterIsInstance<Element>())
+    /** 选中的节点; 字符串结果包成文本节点。 */
+    fun evaluate(xpath: String, element: Element): List<Node> = evaluateNodes(xpath, listOf(element))
+
+    fun evaluateNodes(xpath: String, roots: List<Element>): List<Node> = evaluateItems(xpath, roots).map {
+        when (it) {
+            is Item.OfNode -> it.node
+            else -> TextNode(it.string())
         }
     }
 
-    fun eval(xpath: String, element: Element): List<Node> {
-        val trimmed = xpath.trim()
+    fun evaluateElements(xpath: String, element: Element): KsElements =
+        KsElements(evaluate(xpath, element).filterIsInstance<Element>())
 
-        // Handle attribute selection: path/@attr
-        if (trimmed.contains("/@")) {
-            val parts = trimmed.split("/@", limit = 2)
-            val elementPath = parts[0].ifEmpty { "." }
-            val attrName = parts[1]
+    /** 每项的文本: 元素给出含自身标签的 HTML (正文规则靠标签分段), 文本节点与属性给出其内容。 */
+    fun evaluateStrings(xpath: String, roots: List<Element>): List<String> = evaluateItems(xpath, roots).map {
+        if (it is Item.OfNode && it.node is Element) it.node.outerHtml() else it.string()
+    }
 
-            val elements = if (elementPath == ".") {
-                listOf(element)
-            } else {
-                selectByPath(elementPath, element)
+    private fun evaluateItems(xpath: String, roots: List<Element>): List<Item> {
+        val expression = XPathParser(xpath).parse()
+        return roots.flatMap { root ->
+            val scope = Scope(Item.OfNode(root), root, position = 1, size = 1)
+            when (val value = expression.evaluate(scope)) {
+                is Value.Nodes -> value.items
+                else -> listOf(Item.OfText(root, value.string()))
             }
+        }
+    }
+}
 
-            return elements.mapNotNull { el ->
-                val attrValue = el.attr(attrName)
-                if (attrValue.isNotEmpty()) {
-                    TextNode(attrValue)
+private typealias Item = XPathEvaluator.Item
+
+/** 一次求值的上下文: [root] 是绝对路径的起点。 */
+private class Scope(val current: Item, val root: Element, val position: Int, val size: Int)
+
+private fun interface Expression {
+    fun evaluate(scope: Scope): Value
+}
+
+private sealed interface Value {
+    class Nodes(val items: List<Item>) : Value
+    class Text(val value: String) : Value
+    class Number(val value: Double) : Value
+    class Flag(val value: Boolean) : Value
+}
+
+// region 取值
+
+/** 节点的字符串值: 元素取全部文本, 与规范一致。 */
+private fun Item.string(): String = when (this) {
+    is XPathEvaluator.Item.OfAttribute -> owner.attr(name)
+    is XPathEvaluator.Item.OfText -> text
+    is XPathEvaluator.Item.OfNode -> when (val node = node) {
+        is TextNode -> node.text().trim()
+        is Element -> node.fullText()
+        is DataNode -> node.getWholeData()
+        is Comment -> node.getData()
+        else -> node.toString()
+    }
+}
+
+/** 脚本与样式的内容不是文本节点, 直接取原文。 */
+private fun Element.fullText(): String = if (isRawText()) data() else text()
+
+private fun Element.isRawText(): Boolean = tagName().let { it == "script" || it == "style" }
+
+/** 条件与函数只认真实存在的属性; 结果列表则给缺失的属性留空串, 与元素一一对应。 */
+private fun Value.Nodes.present(): List<Item> =
+    items.filter { it !is XPathEvaluator.Item.OfAttribute || it.owner.hasAttr(it.name) }
+
+private fun Value.string(): String = when (this) {
+    is Value.Nodes -> present().firstOrNull()?.string().orEmpty()
+    is Value.Text -> value
+    is Value.Flag -> value.toString()
+    is Value.Number -> if (value == kotlin.math.floor(value) && !value.isInfinite()) {
+        value.toLong().toString()
+    } else {
+        value.toString()
+    }
+}
+
+private fun Value.number(): Double = when (this) {
+    is Value.Number -> value
+    is Value.Flag -> if (value) 1.0 else 0.0
+    else -> string().trim().toDoubleOrNull() ?: Double.NaN
+}
+
+private fun Value.flag(): Boolean = when (this) {
+    is Value.Nodes -> present().isNotEmpty()
+    is Value.Text -> value.isNotEmpty()
+    is Value.Number -> !value.isNaN() && value != 0.0
+    is Value.Flag -> value
+}
+
+/** 节点集参与比较时逐项比, 任一项成立即成立; 空节点集恒不成立。 */
+private fun compare(left: Value, right: Value, test: (Value, Value) -> Boolean): Boolean {
+    fun expand(value: Value, other: Value): List<Value> =
+        if (value is Value.Nodes && other !is Value.Flag) value.present().map { Value.Text(it.string()) } else listOf(value)
+    val rightValues = expand(right, left)
+    return expand(left, right).any { leftValue -> rightValues.any { test(leftValue, it) } }
+}
+
+private fun equalValues(left: Value, right: Value): Boolean = when {
+    left is Value.Flag || right is Value.Flag -> left.flag() == right.flag()
+    left is Value.Number || right is Value.Number -> left.number() == right.number()
+    else -> left.string() == right.string()
+}
+
+private fun matchesRegex(text: String, pattern: String): Boolean = try {
+    RuleRegexes.get().matchesEntire(text, pattern, multiline = false, timeout = REGEX_TIMEOUT)
+} catch (_: RegexTimeoutException) {
+    false
+}
+
+private const val REGEX_TIMEOUT = 3000L
+
+// endregion
+
+// region 路径
+
+private enum class Axis(val key: String) {
+    CHILD("child"),
+    DESCENDANT("descendant"),
+    DESCENDANT_OR_SELF("descendant-or-self"),
+    SELF("self"),
+    PARENT("parent"),
+    ANCESTOR("ancestor"),
+    ANCESTOR_OR_SELF("ancestor-or-self"),
+    FOLLOWING("following"),
+    FOLLOWING_SIBLING("following-sibling"),
+    FOLLOWING_SIBLING_ONE("following-sibling-one"),
+    PRECEDING("preceding"),
+    PRECEDING_SIBLING("preceding-sibling"),
+    PRECEDING_SIBLING_ONE("preceding-sibling-one"),
+    ATTRIBUTE("attribute"),
+}
+
+/** 由上下文元素直接算出字符串的节点测试 (JsoupXpath 扩展)。 */
+private val textFunctions: Map<String, (Element) -> String?> = mapOf(
+    "html" to { element: Element -> element.html() },
+    "outerHtml" to { element: Element -> element.outerHtml() },
+    "allText" to { element: Element -> element.fullText() },
+    "num" to { element: Element -> firstNumber(element.fullText()) },
+)
+
+private val nodeTypes = setOf("text", "node", "comment")
+
+private fun firstNumber(text: String): String? = Regex("\\d*\\.?\\d+").find(text)?.value
+
+/**
+ * 一个路径步。
+ *
+ * @param recursive 前面是 `//`
+ * @param test 标签名/属性名、`*`, 或 [nodeTypes]、[textFunctions] 里的名字 (此时 [isFunction] 为 true)
+ */
+private class Step(
+    val recursive: Boolean,
+    val axis: Axis,
+    val test: String,
+    val isFunction: Boolean,
+    val predicates: List<Expression>,
+) {
+
+    fun select(contexts: List<Item>, root: Element, isFirst: Boolean): List<Item> {
+        val selected = LinkedHashSet<Item>()
+        for (context in contexts) {
+            val node = (context as? XPathEvaluator.Item.OfNode)?.node ?: continue
+            if (recursive && axis == Axis.CHILD && test !in textFunctions) {
+                selected.addAll(descendantMatches(node, includeSelf = isFirst && node !is Document, root))
+            } else {
+                for (group in candidates(node)) selected.addAll(filter(group, root))
+            }
+        }
+        return selected.toList()
+    }
+
+    /** `//li[1]` 是每个列表各取第一个: 序号按父节点分组计, 再按文档顺序合回 (嵌套列表的各组互相交错)。 */
+    private fun descendantMatches(node: Node, includeSelf: Boolean, root: Element): List<Item> {
+        val matched = node.descendants(includeSelf).filter(::matches).map { XPathEvaluator.Item.OfNode(it) }.toList()
+        if (predicates.isEmpty()) return matched
+        val kept = matched.groupBy { it.node.parent() }.values.flatMap { filter(it, root) }.toHashSet()
+        return matched.filter { it in kept }
+    }
+
+    /** 候选项, 每组内各自计序号。 */
+    private fun candidates(node: Node): List<List<Item>> {
+        if (isFunction && test in textFunctions) {
+            val element = node as? Element ?: return emptyList()
+            val text = textFunctions.getValue(test)(element) ?: return emptyList()
+            return listOf(listOf(XPathEvaluator.Item.OfText(element, text)))
+        }
+        if (axis == Axis.ATTRIBUTE) {
+            val element = node as? Element ?: return emptyList()
+            if (!recursive) return listOf(attributesOf(element, keepMissing = true))
+            return element.descendants(includeSelf = true).filterIsInstance<Element>()
+                .map { attributesOf(it, keepMissing = false) }.toList()
+        }
+        val origins = if (recursive) node.descendants(includeSelf = true) else sequenceOf(node)
+        return origins.map { origin ->
+            axisNodes(origin).filter(::matches).map { XPathEvaluator.Item.OfNode(it) }.toList()
+        }.toList()
+    }
+
+    private fun filter(group: List<Item>, root: Element): List<Item> {
+        var remaining = group
+        for (predicate in predicates) {
+            val round = remaining
+            remaining = round.filterIndexed { index, item ->
+                val value = predicate.evaluate(Scope(item, root, index + 1, round.size))
+                if (value is Value.Number) {
+                    val wanted = if (value.value < 0) round.size + value.value + 1 else value.value
+                    wanted == (index + 1).toDouble()
                 } else {
-                    null
+                    value.flag()
                 }
             }
         }
-
-        // Handle regular element selection
-        return selectByPath(trimmed, element)
+        return remaining
     }
 
-    private fun selectByPath(path: String, element: Element): List<Element> {
-        val trimmed = path.trim()
+    private fun attributesOf(element: Element, keepMissing: Boolean): List<Item> = if (test == "*") {
+        element.attributes().map { XPathEvaluator.Item.OfAttribute(element, it.key) }
+    } else if (keepMissing || element.hasAttr(test)) {
+        listOf(XPathEvaluator.Item.OfAttribute(element, test))
+    } else {
+        emptyList()
+    }
 
-        //处理开头的 / 或 //
-        val isAbsolute = trimmed.startsWith("/")
-        val isRecursiveRoot = trimmed.startsWith("//")
-        val relativePath = when {
-            isRecursiveRoot -> trimmed.substring(2)
-            isAbsolute -> trimmed.substring(1)
-            else -> trimmed
+    private fun matches(node: Node): Boolean = if (isFunction) {
+        when (test) {
+            // `//script/text()` 取脚本原文; `//text()` 只收可见文字
+            "text" -> node is TextNode || node is DataNode && !recursive
+            "comment" -> node is Comment
+            else -> true
         }
+    } else {
+        node is Element && node !is Document && (test == "*" || node.tagName().equals(test, ignoreCase = true))
+    }
 
-        val root = if (isAbsolute) element.ownerDocument() ?: element else element
+    private fun axisNodes(node: Node): Sequence<Node> = when (axis) {
+        Axis.CHILD -> childrenOf(node)
+        Axis.DESCENDANT -> node.descendants(includeSelf = false)
+        Axis.DESCENDANT_OR_SELF -> node.descendants(includeSelf = true)
+        Axis.SELF -> sequenceOf(node)
+        Axis.PARENT -> node.ancestors().take(1)
+        Axis.ANCESTOR -> node.ancestors()
+        Axis.ANCESTOR_OR_SELF -> sequenceOf(node) + node.ancestors()
+        Axis.FOLLOWING_SIBLING -> node.followingSiblings()
+        Axis.FOLLOWING_SIBLING_ONE -> node.followingSiblings().filterIsInstance<Element>().take(1)
+        Axis.PRECEDING_SIBLING -> node.precedingSiblings()
+        Axis.PRECEDING_SIBLING_ONE -> node.precedingSiblings().filterIsInstance<Element>().take(1)
+        Axis.FOLLOWING -> (sequenceOf(node) + node.ancestors())
+            .flatMap { it.followingSiblings() }.flatMap { it.descendants(includeSelf = true) }
+        Axis.PRECEDING -> (sequenceOf(node) + node.ancestors())
+            .flatMap { it.precedingSiblings() }.flatMap { it.descendants(includeSelf = true).toList().asReversed() }
+        Axis.ATTRIBUTE -> emptySequence()
+    }
 
-        //按 // 分割路径, 每段是相对路径, 段间为后代递归关系
-        //如 "div//a/b" → ["div", "a/b"]；引号内与 `[]` 内的 `/` 不作分隔符
-        val segments = BalanceScan.splitQuoted(relativePath, '/', pair = true).filter { it.isNotEmpty() }
-        if (segments.isEmpty()) return listOf(root)
+    /** 整页作起点时 `/html/body` 与 `/body` 都可用: 原版以 html 元素为起点。 */
+    private fun childrenOf(node: Node): Sequence<Node> {
+        val children = node.childNodes().asSequence()
+        if (node !is Document || isFunction || children.any(::matches)) return children
+        return children.filterIsInstance<Element>().flatMap { it.childNodes() }
+    }
+}
 
-        //第一段: 若路径以 // 开头则递归搜索, 否则相对搜索
-        var currentNodes = if (isRecursiveRoot) {
-            selectDescendants(segments[0], root)
-        } else {
-            selectRelative(segments[0], root)
+private fun Item.scopeRoot(): Element = when (this) {
+    is XPathEvaluator.Item.OfAttribute -> owner
+    is XPathEvaluator.Item.OfText -> owner
+    is XPathEvaluator.Item.OfNode -> node as? Element ?: node.parent() as Element
+}
+
+private fun Node.descendants(includeSelf: Boolean): Sequence<Node> {
+    val start = this
+    return sequence {
+        if (includeSelf) yield(start)
+        // 显式栈: 畸形页面可嵌套上千层, 递归会爆栈
+        val pending = ArrayDeque<Node>()
+        pending.addAll(start.childNodes())
+        while (pending.isNotEmpty()) {
+            val node = pending.removeFirst()
+            yield(node)
+            pending.addAll(0, node.childNodes())
         }
+    }
+}
 
-        //后续每段都是后代递归搜索
-        for (i in 1 until segments.size) {
-            val nextNodes = mutableListOf<Element>()
-            for (node in currentNodes) {
-                nextNodes.addAll(selectDescendants(segments[i], node))
+private fun Node.ancestors(): Sequence<Element> =
+    generateSequence(parent() as? Element) { it.parent() as? Element }.filter { it !is Document }
+
+private fun Node.followingSiblings(): Sequence<Node> = generateSequence(nextSibling()) { it.nextSibling() }
+
+private fun Node.precedingSiblings(): Sequence<Node> = generateSequence(previousSibling()) { it.previousSibling() }
+
+private class PathExpression(
+    private val absolute: Boolean,
+    private val steps: List<Step>,
+    private val start: Expression? = null,
+) : Expression {
+
+    override fun evaluate(scope: Scope): Value {
+        var items = when {
+            start != null -> (start.evaluate(scope) as? Value.Nodes)?.items
+                ?: throw NoStackTraceException("XPath 路径起点不是节点")
+
+            absolute -> listOf(XPathEvaluator.Item.OfNode(scope.root))
+            else -> listOf(scope.current)
+        }
+        steps.forEachIndexed { index, step ->
+            items = step.select(items, scope.root, isFirst = index == 0 && absolute && start == null)
+        }
+        return Value.Nodes(items)
+    }
+}
+
+// endregion
+
+// region 语法
+
+private sealed interface Token {
+    data class Symbol(val text: String) : Token
+    data class Name(val text: String) : Token
+    data class Literal(val text: String) : Token
+    data class Number(val value: Double) : Token
+}
+
+private class XPathParser(private val source: String) {
+
+    private val tokens = tokenize()
+    private var index = 0
+
+    fun parse(): Expression {
+        if (tokens.isEmpty()) fail()
+        val expression = parseOr()
+        if (index != tokens.size) fail()
+        return expression
+    }
+
+    private fun fail(): Nothing = throw NoStackTraceException("XPath 语法不支持: $source")
+
+    // region 词法
+
+    private fun tokenize(): List<Token> {
+        val result = ArrayList<Token>()
+        var position = 0
+        while (position < source.length) {
+            val char = source[position]
+            if (char.isWhitespace()) {
+                position++
+                continue
             }
-            currentNodes = nextNodes
-        }
-
-        return currentNodes
-    }
-
-    /**
-     * 后代递归搜索: 在 element 的所有后代中匹配 segment (segment 可含多级相对路径)
-     */
-    private fun selectDescendants(segment: String, element: Element): List<Element> {
-        val parts = parsePathParts(segment)
-        if (parts.isEmpty()) return listOf(element)
-
-        //对第一段做递归后代搜索
-        var currentNodes = selectStep(parts[0], element, descendants = true)
-
-        //segment 内剩余路径段用相对路径处理 (如 "div/a" 中的 "/a")
-        if (parts.size == 1) return currentNodes
-
-        for (part in parts.drop(1)) {
-            val nextNodes = mutableListOf<Element>()
-            for (node in currentNodes) {
-                nextNodes.addAll(selectStep(part, node, descendants = false))
+            val afterOperand = result.lastOrNull().isOperandEnd()
+            if (char == '\'' || char == '"') {
+                val close = source.indexOf(char, position + 1)
+                if (close < 0) fail()
+                result.add(Token.Literal(source.substring(position + 1, close)))
+                position = close + 1
+                continue
             }
-            currentNodes = nextNodes
-        }
-        return currentNodes
-    }
-
-    /**
-     * 递归收集所有后代元素 (不含自身)
-     */
-    private fun collectAllDescendants(element: Element): List<Element> {
-        val result = mutableListOf<Element>()
-        for (child in element.children()) {
-            result.add(child)
-            result.addAll(collectAllDescendants(child))
+            if (char.isDigit() || char == '.' && source.getOrNull(position + 1)?.isDigit() == true) {
+                var end = position
+                while (end < source.length && (source[end].isDigit() || source[end] == '.')) end++
+                result.add(Token.Number(source.substring(position, end).toDoubleOrNull() ?: fail()))
+                position = end
+                continue
+            }
+            val symbol = SYMBOLS.firstOrNull { source.startsWith(it, position) && (it != "*=" || afterOperand) }
+            if (symbol != null) {
+                // 操作数后面的 * 是乘号, 其余位置是通配
+                result.add(Token.Symbol(if (symbol == "*" && afterOperand) MULTIPLY else symbol.trim('`')))
+                position += symbol.length
+                continue
+            }
+            if (!char.isNameStart()) fail()
+            var end = position + 1
+            while (end < source.length && source.isNamePart(end)) end++
+            val name = source.substring(position, end)
+            result.add(if (afterOperand && name in WORD_OPERATORS) Token.Symbol(name) else Token.Name(name))
+            position = end
         }
         return result
     }
 
-    private fun selectRelative(path: String, element: Element): List<Element> {
-        if (path.isEmpty()) return listOf(element)
-
-        var currentNodes = listOf(element)
-
-        for (part in parsePathParts(path)) {
-            val nextNodes = mutableListOf<Element>()
-            for (node in currentNodes) {
-                nextNodes.addAll(selectStep(part, node, descendants = false))
-            }
-            currentNodes = nextNodes
-        }
-
-        return currentNodes
+    private fun Token?.isOperandEnd(): Boolean = when (this) {
+        null -> false
+        is Token.Symbol -> text == ")" || text == "]" || text == "." || text == ".." || text == "*"
+        else -> true
     }
 
-    private fun parsePathParts(path: String): List<PathPart> {
-        val parts = mutableListOf<PathPart>()
-        //引号内与 `[]` 内的 `/` 不作层级分隔：`//a[@href='/b/c']` 的值里带斜杠, 按裸 split 会被切成三截
-        //→ getElementsByTag("a[@href='") 空 → 整条规则静默返回 0 结果
-        val segments = BalanceScan.splitQuoted(path, '/', pair = false).filter { it.isNotEmpty() }
+    private fun Char.isNameStart(): Boolean = isLetter() || this == '_'
 
-        for (segment in segments) {
-            when {
-                segment == ".." -> parts.add(PathPart.Parent)
-                segment == "." -> parts.add(PathPart.Current)
-                segment == "*" -> parts.add(PathPart.AllChildren)
-                segment.contains("[") -> {
-                    val (tagName, predicates) = parsePredicates(segment)
-                    parts.add(PathPart.TagWithPredicate(tagName, predicates))
-                }
-                else -> parts.add(PathPart.Tag(segment))
-            }
-        }
-
-        return parts
+    /** 名字可含单个冒号 (XML 前缀), 双冒号是轴。 */
+    private fun String.isNamePart(at: Int): Boolean {
+        val char = this[at]
+        if (char == ':') return getOrNull(at + 1)?.isNameStart() == true && this[at - 1] != ':'
+        return char.isLetterOrDigit() || char == '_' || char == '-' || char == '.'
     }
 
-    /**
-     * 切出标签名与它的**全部**顶层谓词。
-     * 谓词边界用计数式 [BalanceScan.chomp] 逐个拉出，并把连续的多个谓词（`div[a][b]`）全部
-     * 收集后求交（基准是 XPath 1.0 的位置步语义）。
-     * 本文件原先用 `indexOf('[')` + `lastIndexOf(']')` 只取一段，`div[a][b]` 会切成垃圾谓词
-     * `a][b`，一条正则都不命中 → 落到谓词末尾的“不支持”分支，两个谓词**静默失效**、元素全量返回。
-     *
-     * 残缺（有 `[` 但无配对 `]`）时与原实现同形：整段当标签名、不带谓词，
-     * 于是 `getElementsByTag("div[")` 取不到任何东西（宁可漏选，也不静默多选）。
-     */
-    private fun parsePredicates(segment: String): Pair<String, List<String>> {
-        val first = segment.indexOf('[')
-        if (first == -1) {
-            return segment to emptyList()
-        }
+    // endregion
 
-        val predicates = ArrayList<String>(2)
-        var pos = first
-        while (pos < segment.length && segment[pos] == '[') {
-            //谓词内允许带引号的字面量（`@id='x'`），引号内符号不计层；引号内反斜杠无效
-            val end = BalanceScan.chomp(
-                segment, pos, '[', ']',
-                quote = true, escape = BalanceScan.Escape.OUTSIDE_QUOTES
-            )
-            if (end < 0) {
-                return segment to emptyList()
-            }
-            predicates.add(segment.substring(pos + 1, end - 1).trim()) //谓词两侧空白容忍, 不致 `div[ 1 ]` 被判成不支持
-            pos = end
-            while (pos < segment.length && segment[pos] == ' ') pos++ //谓词间空白容忍
-        }
+    private fun peekSymbol(vararg texts: String): String? =
+        (tokens.getOrNull(index) as? Token.Symbol)?.text?.takeIf { it in texts }
 
-        return segment.substring(0, first) to predicates
+    private fun takeSymbol(vararg texts: String): String? = peekSymbol(*texts)?.also { index++ }
+
+    private fun expect(symbol: String) {
+        takeSymbol(symbol) ?: fail()
     }
 
-    /**
-     * 单个路径步的选取。轴语义按 XPath 1.0 §2.2: `descendants=true` 是后代步, 取全部后代且不含
-     * 上下文节点自身; `descendants=false` 是 child 步, 只取直接子级。标签步与通配步共用
-     * [stepByTag] 一份口径。
-     */
-    private fun selectStep(part: PathPart, element: Element, descendants: Boolean): List<Element> {
-        return when (part) {
-            is PathPart.Parent -> {
-                val parent = element.parent()
-                if (parent is Element) listOf(parent) else emptyList()
-            }
-            is PathPart.Current -> listOf(element)
-            is PathPart.AllChildren -> stepByTag(element, "", descendants)
-            is PathPart.Tag -> stepByTag(element, part.name, descendants)
-            is PathPart.TagWithPredicate ->
-                filterByPredicate(stepByTag(element, part.tag, descendants), part.predicates)
+    private fun parseOr(): Expression {
+        var left = parseAnd()
+        while (takeSymbol("or") != null) {
+            val first = left
+            val second = parseAnd()
+            left = Expression { Value.Flag(first.evaluate(it).flag() || second.evaluate(it).flag()) }
         }
+        return left
     }
 
-    /** 标签步。空标签即通配: 后代步取全部后代, child 步取直接子级。 */
-    private fun stepByTag(element: Element, tag: String, descendants: Boolean): List<Element> {
-        if (tag.isEmpty()) return if (descendants) collectAllDescendants(element) else element.children()
-        val name = tag.trim().lowercase()
-        return if (descendants) {
-            //getElementsByTag 含上下文节点自身, 后代轴按规范不含自身, 显式剔除
-            element.getElementsByTag(name).filter { it !== element }
-        } else {
-            element.children().filter { it.tagName() == name }
+    private fun parseAnd(): Expression {
+        var left = parseEquality()
+        while (takeSymbol("and") != null) {
+            val first = left
+            val second = parseEquality()
+            left = Expression { Value.Flag(first.evaluate(it).flag() && second.evaluate(it).flag()) }
         }
+        return left
     }
 
-    /**
-     * 多个谓词按声明顺序逐轮过滤 (规范 §2.4: 每个谓词的上下文节点表是其余谓词过滤后的候选集),
-     * position()/last() 与位置测试在每组内逐轮按当前候选集重编序号, `div[a][b]` 两个谓词都要成立。
-     */
-    private fun filterByPredicate(elements: List<Element>, predicates: List<String>): List<Element> {
-        if (predicates.isEmpty()) return elements
-
-        //谓词各解析一次成 AST, 再逐个元素复用 (旧实现每个元素重跑一遍全部正则)
-        val exprs = predicates.map { parsePredicate(it) }
-        //§2.5: `//` = `/descendant-or-self::node()/`, 其后标签步仍是子轴 → 每个父上下文各是一份节点表,
-        //序号在组内逐轮按当前候选集重编 (§2.4); 直接子步按调用点本就只含一个上下文的子级, 不需再拆
-        val survivors = elements.groupBy { it.parent() }.values.map { group ->
-            var candidates = group
-            for (expr in exprs) {
-                val round = candidates
-                candidates = round.filterIndexed { index, element ->
-                    val v = expr.of(element, index + 1, round.size)
-                    //位置步谓词的最终数值才是位置测试 (§2.4), 其余结果按布尔取值 (§3.4)
-                    if (v is PV.Num) v.v == (index + 1).toDouble() else v.bool()
-                }
-            }
-            candidates
-        }
-        //嵌套父组的候选在文档序上交错: 按原序合回 (Ksoup Node.equals/hashCode 按对象身份, Set 可用)
-        return survivors.flatten().toHashSet().let { kept -> elements.filter(kept::contains) }
-    }
-
-    /** 谓词切词。引号内不作任何切分, 引号内反斜杠无效 (与 [parsePredicates] 同口径)。 */
-    private fun tokenizePredicate(src: String): List<PTok> {
-        val toks = ArrayList<PTok>(8)
-        var i = 0
-        while (i < src.length) {
-            val c = src[i]
-            when {
-                c == ' ' || c == '\t' || c == '\n' || c == '\r' -> i++
-                c == '(' -> { toks.add(PTok.Open); i++ }
-                c == ')' -> { toks.add(PTok.Close); i++ }
-                c == ',' -> { toks.add(PTok.Comma); i++ }
-                c == '=' -> { toks.add(PTok.Rel(RelOp.Eq)); i++ }
-                c == '!' -> {
-                    if (i + 1 >= src.length || src[i + 1] != '=') {
-                        throw NoStackTraceException(unsupported(src))
-                    }
-                    toks.add(PTok.Rel(RelOp.Ne)); i += 2
-                }
-
-                c == '<' -> {
-                    if (i + 1 < src.length && src[i + 1] == '=') {
-                        toks.add(PTok.Rel(RelOp.Le)); i += 2
-                    } else {
-                        toks.add(PTok.Rel(RelOp.Lt)); i++
-                    }
-                }
-
-                c == '>' -> {
-                    if (i + 1 < src.length && src[i + 1] == '=') {
-                        toks.add(PTok.Rel(RelOp.Ge)); i += 2
-                    } else {
-                        toks.add(PTok.Rel(RelOp.Gt)); i++
-                    }
-                }
-
-                c == '@' -> {
-                    var j = i + 1
-                    //属性名可含 `:`/`.`/`-` (HTML `data-*`、XML 命名空间前缀都是合法名字)
-                    while (j < src.length && (src[j].isLetterOrDigit() || src[j] in "_:.-")) j++
-                    if (j == i + 1) throw NoStackTraceException(unsupported(src))
-                    toks.add(PTok.Attr(src.substring(i + 1, j))); i = j
-                }
-
-                c == '\'' || c == '"' -> {
-                    val close = src.indexOf(c, i + 1)
-                    if (close < 0) throw NoStackTraceException("XPath 谓词引号未配对: [$src]")
-                    toks.add(PTok.Str(src.substring(i + 1, close))); i = close + 1
-                }
-
-                c.isDigit() -> {
-                    var j = i
-                    var dotted = false
-                    while (j < src.length) {
-                        val d = src[j]
-                        if (d.isDigit()) {
-                            j++
-                        } else if (d == '.' && !dotted) {
-                            dotted = true; j++
-                        } else {
-                            break
-                        }
-                    }
-                    val value = src.substring(i, j).toDoubleOrNull()
-                        ?: throw NoStackTraceException(unsupported(src))
-                    toks.add(PTok.Num(value)); i = j
-                }
-
-                c.isLetter() -> {
-                    var j = i
-                    while (j < src.length && (src[j].isLetterOrDigit() || src[j] == '-' || src[j] == '_')) j++
-                    val word = src.substring(i, j)
-                    var k = j
-                    while (k < src.length && src[k] == ' ') k++
-                    when {
-                        //名字后紧跟 `(` 才是函数; 否则是节点测试 (`[a]` 这种) 或不认识的裸词, 一律抛错,
-                        //不得像旧实现那样非锚定匹配后当命中
-                        k < src.length && src[k] == '(' -> toks.add(PTok.Func(word.lowercase()))
-                        word == "and" || word == "or" || word == "not" -> toks.add(PTok.Kw(word))
-                        else -> throw NoStackTraceException(unsupported(src))
-                    }
-                    i = j
-                }
-
-                else -> throw NoStackTraceException(unsupported(src))
+    private fun parseEquality(): Expression {
+        var left = parseRelational()
+        while (true) {
+            val operator = takeSymbol("=", "!=") ?: return left
+            left = comparison(left, parseRelational()) { first, second ->
+                equalValues(first, second) == (operator == "=")
             }
         }
-        return toks
     }
 
-    private fun unsupported(predicate: String) = "XPath 谓词不支持: [$predicate]"
-
-    /**
-     * 谓词支持的形态 (基准 W3C XPath 1.0 §2.1 谓词步与 §3.1 运算符, 只取书源规则需要的子集):
-     *
-     * - 位置: `[3]`、`position()=3`、`position()>1`、`position()>=2 and position()<=4`、`last()`、
-     *   `position()=last()`
-     * - 属性: `@href` (存在)、`@href='x'`、`@href!='x'`、`@price<5` 与 `>`/`<=`/`>=`
-     *   (两侧都能化成数时按数比, 否则与规范一致: 关系运算恒 false)
-     * - 函数: `contains(@a,'x')`、`starts-with(@a,'x')`、`not(<表达式>)`、`true()`、`false()`
-     * - 布尔组合与分组: `and`、`or` (`or` 优先级低于 `and`)、`( ... )`
-     *
-     * 形态对不上就抛 [NoStackTraceException]。旧实现末尾一句 `return true` 把坏规则伪装成
-     * "全部命中" (archive `modules/jsoup-compat` 那份同名手写件同样如此), 那是原版缺陷, 不复刻。
-     *
-     * 仍未实现的合法形态 (同样抛错, 它们不是标准外写法, 只是本件这个子集没做): 子元素与文本节点
-     * 测试、各类轴 —— `[a]`、`[a='x']`、`[text()='x']`、`[*]`、`[node()]`、`[../@id='x']`、`[@*]`,
-     * 以及 `matches()`/`ends-with()`/`string()`/`substring()`/`string-length()`/`count()`/
-     * `normalize-space()`/`local-name()`。
-     * 语法不整 (残缺括号、多余 token、不认识的函数) 同样按不支持抛错, 不静默放行。
-     */
-    private fun parsePredicate(predicate: String): Operand {
-        val toks = tokenizePredicate(predicate)
-        if (toks.isEmpty()) throw NoStackTraceException("XPath 谓词为空")
-        val parser = PredParser(toks, predicate)
-        val expr = parser.parseExpression()
-        if (!parser.atEnd()) throw NoStackTraceException(unsupported(predicate))
-        return expr
-    }
-
-    /** 词法单元。 */
-    private sealed class PTok {
-        object Open : PTok()
-        object Close : PTok()
-        object Comma : PTok()
-        class Rel(val op: RelOp) : PTok()
-        class Kw(val word: String) : PTok()
-        class Func(val name: String) : PTok()
-        class Attr(val name: String) : PTok()
-        class Num(val value: Double) : PTok()
-        class Str(val value: String) : PTok()
-    }
-
-    private enum class RelOp { Eq, Ne, Lt, Le, Gt, Ge }
-
-    /**
-     * 操作数/子表达式在某个元素上的取值, 求值为 [PV] 而不是布尔 —— 数值只有在位置步谓词顶层
-     * 才解释成位置测试, not()/分组/比较内部的数字按 §3.4 的 boolean/number 规则取值。
-     * [position]/[size] 是谓词所在轮次父上下文候选组的序号与总数 (§2.4 上下文节点表)。
-     */
-    private fun interface Operand {
-        fun of(element: Element, position: Int, size: Int): PV
-    }
-
-    /** 数字字面量操作数。 */
-    private class NumberLiteral(val value: Double) : Operand {
-        override fun of(element: Element, position: Int, size: Int): PV = PV.Num(value)
-    }
-
-    /** 属性操作数: 单用它当谓词时是"存在性测试" (`[@a]` 与值是否为空串无关)。 */
-    private class AttrOperand(val name: String) : Operand {
-        override fun of(element: Element, position: Int, size: Int): PV =
-            if (element.hasAttr(name)) PV.Text(element.attr(name)) else PV.Missing
-    }
-
-    /**
-     * 操作数取值。属性缺失用 [PV.Missing] 表示 (XPath 1.0 的空节点集): 参与相等/关系比较结果
-     * 恒 false, 按布尔取假, 按字符串取空串。旧实现把"没有该属性"与"属性值为空串"混成一件事,
-     * 于是 `[@a='']` 会把压根没有 a 属性的元素也算命中。
-     */
-    private sealed class PV {
-        class Text(val v: String) : PV()
-        class Num(val v: Double) : PV()
-        class Flag(val v: Boolean) : PV()
-        object Missing : PV()
-
-        fun bool(): Boolean = when (this) {
-            is Text -> v.isNotEmpty()
-            is Num -> !v.isNaN() && v != 0.0
-            is Flag -> v
-            Missing -> false
-        }
-
-        /** 字符串取值 (空节点集按规范取空串; 整数值不带 `.0`)。 */
-        fun text(): String = when (this) {
-            is Text -> v
-            is Num -> when {
-                v.isNaN() -> "NaN"
-                v.isInfinite() -> v.toString()
-                v == kotlin.math.floor(v) -> v.toLong().toString()
-                else -> v.toString()
+    private fun parseRelational(): Expression {
+        var left = parseAdditive()
+        while (true) {
+            val operator = takeSymbol("<", "<=", ">", ">=", "^=", "$=", "*=", "~=", "!~") ?: return left
+            left = comparison(left, parseAdditive()) { first, second ->
+                when (operator) {
+                    "<" -> first.number() < second.number()
+                    "<=" -> first.number() <= second.number()
+                    ">" -> first.number() > second.number()
+                    ">=" -> first.number() >= second.number()
+                    "^=" -> first.string().startsWith(second.string())
+                    "$=" -> first.string().endsWith(second.string())
+                    "*=" -> first.string().contains(second.string())
+                    "~=" -> matchesRegex(first.string(), second.string())
+                    else -> !matchesRegex(first.string(), second.string())
+                }
             }
-            is Flag -> v.toString()
-            Missing -> ""
-        }
-
-        /** 数值取值; 非数字文本为 NaN (与规范 number() 一致)。 */
-        fun num(): Double = when (this) {
-            is Num -> v
-            is Text -> v.trim().toDoubleOrNull() ?: Double.NaN
-            is Flag -> if (v) 1.0 else 0.0
-            Missing -> Double.NaN
         }
     }
 
-    /** 递归下降解析器: `or` 优先级最低, 其次 `and`, 再一元/比较/分组。 */
-    private inner class PredParser(private val toks: List<PTok>, private val src: String) {
-        private var pos = 0
+    private fun comparison(left: Expression, right: Expression, test: (Value, Value) -> Boolean) =
+        Expression { Value.Flag(compare(left.evaluate(it), right.evaluate(it), test)) }
 
-        fun atEnd() = pos >= toks.size
+    private fun parseAdditive(): Expression {
+        var left = parseMultiplicative()
+        while (true) {
+            val operator = takeSymbol("+", "-") ?: return left
+            left = arithmetic(left, parseMultiplicative()) { first, second ->
+                if (operator == "+") first + second else first - second
+            }
+        }
+    }
 
-        fun parseExpression(): Operand = parseOr()
+    private fun parseMultiplicative(): Expression {
+        var left = parseUnary()
+        while (true) {
+            val operator = takeSymbol(MULTIPLY, "div", "mod") ?: return left
+            left = arithmetic(left, parseUnary()) { first, second ->
+                when (operator) {
+                    MULTIPLY -> first * second
+                    "div" -> first / second
+                    else -> first % second
+                }
+            }
+        }
+    }
 
-        private fun parseOr(): Operand {
-            var left = parseAnd()
-            while (true) {
-                val t = toks.getOrNull(pos)
-                if (t is PTok.Kw && t.word == "or") {
-                    pos++
-                    val right = parseAnd()
-                    val prev = left
-                    left = Operand { e, p, s ->
-                        PV.Flag(prev.of(e, p, s).bool() || right.of(e, p, s).bool())
-                    }
-                } else {
-                    return left
+    private fun arithmetic(left: Expression, right: Expression, compute: (Double, Double) -> Double) =
+        Expression { Value.Number(compute(left.evaluate(it).number(), right.evaluate(it).number())) }
+
+    private fun parseUnary(): Expression {
+        if (takeSymbol("-") == null) return parseUnion()
+        val operand = parseUnary()
+        return Expression { Value.Number(-operand.evaluate(it).number()) }
+    }
+
+    private fun parseUnion(): Expression {
+        val branches = arrayListOf(parsePath())
+        while (takeSymbol("|") != null) branches.add(parsePath())
+        if (branches.size == 1) return branches[0]
+        return Expression { scope ->
+            Value.Nodes(branches.flatMap { branch ->
+                when (val value = branch.evaluate(scope)) {
+                    is Value.Nodes -> value.items
+                    else -> listOf(XPathEvaluator.Item.OfText(scope.current.scopeRoot(), value.string()))
+                }
+            }.distinct())
+        }
+    }
+
+    private fun parsePath(): Expression {
+        val token = tokens.getOrNull(index) ?: fail()
+        val next = tokens.getOrNull(index + 1)
+        val isFunctionCall = token is Token.Name && next == Token.Symbol("(") &&
+            token.text !in nodeTypes && token.text !in textFunctions
+        val isPrimary = token is Token.Literal || token is Token.Number || token == Token.Symbol("(") || isFunctionCall
+        if (isPrimary) {
+            val primary = parsePrimary()
+            if (peekSymbol("/", "//") == null) return primary
+            return PathExpression(absolute = false, parseSteps(takeSymbol("/", "//") == "//"), start = primary)
+        }
+        val slash = takeSymbol("/", "//")
+        if (slash == "/" && !atStep()) return PathExpression(absolute = true, emptyList())
+        return PathExpression(absolute = slash != null, parseSteps(slash == "//"))
+    }
+
+    private fun atStep(): Boolean = when (val token = tokens.getOrNull(index)) {
+        is Token.Name -> true
+        is Token.Symbol -> token.text in STEP_STARTS
+        else -> false
+    }
+
+    private fun parseSteps(firstRecursive: Boolean): List<Step> {
+        val steps = arrayListOf(parseStep(firstRecursive))
+        while (true) {
+            val slash = takeSymbol("/", "//") ?: return steps
+            steps.add(parseStep(slash == "//"))
+        }
+    }
+
+    private fun parseStep(recursive: Boolean): Step {
+        takeSymbol(".", "..")?.let {
+            val axis = if (it == ".") Axis.SELF else Axis.PARENT
+            return Step(recursive, axis, "node", isFunction = true, parsePredicates())
+        }
+        var axis = Axis.CHILD
+        if (takeSymbol("@") != null) {
+            axis = Axis.ATTRIBUTE
+        } else if (tokens.getOrNull(index + 1) == Token.Symbol("::")) {
+            val name = (tokens[index] as? Token.Name)?.text
+            axis = Axis.entries.firstOrNull { it.key == name } ?: fail()
+            index += 2
+        }
+        if (takeSymbol("*") != null) return Step(recursive, axis, "*", isFunction = false, parsePredicates())
+        val name = (tokens.getOrNull(index++) as? Token.Name)?.text ?: fail()
+        val isFunction = takeSymbol("(") != null
+        if (isFunction) {
+            if (name !in nodeTypes && name !in textFunctions) fail()
+            expect(")")
+        }
+        return Step(recursive, axis, name, isFunction, parsePredicates())
+    }
+
+    private fun parsePredicates(): List<Expression> {
+        val predicates = ArrayList<Expression>()
+        while (takeSymbol("[") != null) {
+            predicates.add(parseOr())
+            expect("]")
+        }
+        return predicates
+    }
+
+    private fun parsePrimary(): Expression = when (val token = tokens[index++]) {
+        is Token.Literal -> Expression { Value.Text(token.text) }
+        is Token.Number -> Expression { Value.Number(token.value) }
+        is Token.Symbol -> parseOr().also { expect(")") }
+        is Token.Name -> {
+            expect("(")
+            val arguments = ArrayList<Expression>()
+            if (takeSymbol(")") == null) {
+                do arguments.add(parseOr()) while (takeSymbol(",") != null)
+                expect(")")
+            }
+            function(token.text, arguments)
+        }
+    }
+
+    // region 函数
+
+    private fun function(name: String, arguments: List<Expression>): Expression {
+        fun argument(at: Int): Expression = arguments.getOrNull(at) ?: fail()
+        fun text(compute: (Scope) -> String) = Expression { Value.Text(compute(it)) }
+        fun number(compute: (Scope) -> Double) = Expression { Value.Number(compute(it)) }
+        fun flag(compute: (Scope) -> Boolean) = Expression { Value.Flag(compute(it)) }
+
+        /** 可省略参数时取当前节点。 */
+        fun textOrCurrent(scope: Scope): String =
+            arguments.firstOrNull()?.evaluate(scope)?.string() ?: scope.current.string()
+
+        fun twoTexts(compute: (String, String) -> String): Expression {
+            val target = argument(0)
+            val separator = argument(1)
+            return text { compute(target.evaluate(it).string(), separator.evaluate(it).string()) }
+        }
+
+        fun anyText(test: (String, String) -> Boolean): Expression {
+            val target = argument(0)
+            val wanted = argument(1)
+            // 与规范只看第一个节点不同: `contains(text(),'x')` 在文字被子标签隔开时逐段查找
+            return flag { scope ->
+                compare(target.evaluate(scope), Value.Text(wanted.evaluate(scope).string())) { first, second ->
+                    test(first.string(), second.string())
                 }
             }
         }
 
-        private fun parseAnd(): Operand {
-            var left = parsePrimary()
-            while (true) {
-                val t = toks.getOrNull(pos)
-                if (t is PTok.Kw && t.word == "and") {
-                    pos++
-                    val right = parsePrimary()
-                    val prev = left
-                    left = Operand { e, p, s ->
-                        PV.Flag(prev.of(e, p, s).bool() && right.of(e, p, s).bool())
-                    }
-                } else {
-                    return left
+        return when (name.lowercase()) {
+            "position" -> number { it.position.toDouble() }
+            "last" -> number { it.size.toDouble() }
+            "first" -> number { 1.0 }
+            "count" -> argument(0).let { nodes ->
+                number { (nodes.evaluate(it) as? Value.Nodes ?: fail()).present().size.toDouble() }
+            }
+
+            "sum" -> argument(0).let { nodes ->
+                number { scope ->
+                    (nodes.evaluate(scope) as? Value.Nodes ?: fail()).present().sumOf { Value.Text(it.string()).number() }
                 }
             }
-        }
 
-        private fun parsePrimary(): Operand {
-            val operand = parseOperand()
-            val opTok = toks.getOrNull(pos)
-            if (opTok is PTok.Rel) {
-                pos++
-                val rhs = parseOperand()
-                val op = opTok.op
-                return Operand { e, p, s -> PV.Flag(compare(op, operand.of(e, p, s), rhs.of(e, p, s))) }
+            "true" -> flag { true }
+            "false" -> flag { false }
+            "not" -> argument(0).let { operand -> flag { !operand.evaluate(it).flag() } }
+            "boolean" -> argument(0).let { operand -> flag { operand.evaluate(it).flag() } }
+            "contains" -> anyText { target, wanted -> target.contains(wanted) }
+            "starts-with" -> anyText { target, wanted -> target.startsWith(wanted) }
+            "ends-with" -> anyText { target, wanted -> target.endsWith(wanted) }
+            "matches" -> anyText(::matchesRegex)
+            "string" -> text(::textOrCurrent)
+            "number" -> number { Value.Text(textOrCurrent(it)).number() }
+            "string-length" -> number { textOrCurrent(it).length.toDouble() }
+            "normalize-space" -> text { textOrCurrent(it).trim().replace(Regex("\\s+"), " ") }
+            "name", "local-name" -> text {
+                val element = (it.current as? XPathEvaluator.Item.OfNode)?.node as? Element
+                element?.tagName().orEmpty()
             }
-            return when (operand) {
-                //裸属性 = 存在性测试: 规范里属性节点集非空即为真, 与属性值是不是空串无关
-                is AttrOperand -> Operand { e, _, _ -> PV.Flag(e.hasAttr(operand.name)) }
-                //数值原样上抛: 是否解释成位置测试由位置步谓词顶层统一决定 (见 filterByPredicate)
-                else -> operand
-            }
-        }
 
-        private fun parseOperand(): Operand {
-            val t = toks.getOrNull(pos) ?: throw NoStackTraceException(unsupported(src))
-            return when (t) {
-                is PTok.Attr -> {
-                    pos++
-                    AttrOperand(t.name)
-                }
-
-                is PTok.Num -> {
-                    pos++
-                    NumberLiteral(t.value)
-                }
-
-                is PTok.Str -> {
-                    pos++
-                    val value = t.value
-                    Operand { _, _, _ -> PV.Text(value) }
-                }
-
-                is PTok.Func -> {
-                    pos++
-                    parseFunction(t.name)
-                }
-
-                PTok.Open -> {
-                    pos++
-                    val inner = parseExpression()
-                    expect(PTok.Close)
-                    //分组直传取值: `(2)` 仍是数 2, 布尔化只发生在 §3.4 取值处 (not/and/or/顶层)
-                    Operand { e, p, s -> inner.of(e, p, s) }
-                }
-
-                else -> throw NoStackTraceException(unsupported(src))
-            }
-        }
-
-        /** 本件认得的函数只有这几个; 名字对不上直接抛错 (不静默当命中)。 */
-        private fun parseFunction(name: String): Operand {
-            expect(PTok.Open)
-            return when (name) {
-                "position", "last" -> {
-                    expect(PTok.Close)
-                    Operand { _, p, s ->
-                        PV.Num(if (name == "position") p.toDouble() else s.toDouble())
-                    }
-                }
-
-                "true", "false" -> {
-                    expect(PTok.Close)
-                    Operand { _, _, _ -> PV.Flag(name == "true") }
-                }
-
-                "not" -> {
-                    val inner = parseExpression()
-                    expect(PTok.Close)
-                    Operand { e, p, s -> PV.Flag(!inner.of(e, p, s).bool()) }
-                }
-
-                "contains", "starts-with" -> {
-                    val a = parseOperand()
-                    expect(PTok.Comma)
-                    val b = parseOperand()
-                    expect(PTok.Close)
-                    Operand { e, p, s ->
-                        val target = a.of(e, p, s).text()
-                        val arg = b.of(e, p, s).text()
-                        PV.Flag(if (name == "contains") target.contains(arg) else target.startsWith(arg))
-                    }
-                }
-
-                else -> throw NoStackTraceException(unsupported(src))
-            }
-        }
-
-        private fun expect(tok: PTok) {
-            if (toks.getOrNull(pos) !== tok) throw NoStackTraceException(unsupported(src))
-            pos++
+            "concat" -> text { scope -> arguments.joinToString("") { it.evaluate(scope).string() } }
+            "substring" -> substring(argument(0), argument(1), arguments.getOrNull(2), firstIndex = 1, endIsLength = true)
+            "substring-ex" -> substring(argument(0), argument(1), arguments.getOrNull(2), firstIndex = 0, endIsLength = false)
+            "substring-before" -> twoTexts { target, separator -> target.substringBefore(separator, "") }
+            "substring-after" -> twoTexts { target, separator -> target.substringAfter(separator, "") }
+            "substring-before-last" -> twoTexts { target, separator -> target.substringBeforeLast(separator) }
+            "substring-after-last" -> twoTexts { target, separator -> target.substringAfterLast(separator, "") }
+            else -> fail()
         }
     }
 
-    /** 相等/关系比较。空节点集参与比较恒 false (§3.1: 节点集与另一侧逐个比, 空集无对象)。 */
-    private fun compare(op: RelOp, left: PV, right: PV): Boolean {
-        if (left is PV.Missing || right is PV.Missing) return false
-        return when (op) {
-            RelOp.Eq -> valuesEqual(left, right)
-            RelOp.Ne -> !valuesEqual(left, right)
-            RelOp.Lt -> orderOf(left, right)?.let { it < 0 } == true
-            RelOp.Le -> orderOf(left, right)?.let { it <= 0 } == true
-            RelOp.Gt -> orderOf(left, right)?.let { it > 0 } == true
-            RelOp.Ge -> orderOf(left, right)?.let { it >= 0 } == true
+    private fun substring(
+        target: Expression,
+        start: Expression,
+        end: Expression?,
+        firstIndex: Int,
+        endIsLength: Boolean,
+    ) = Expression { scope ->
+        val text = target.evaluate(scope).string()
+        fun clamp(position: Int): Int = (if (position < 0) text.length + position else position).coerceIn(0, text.length)
+        val from = start.evaluate(scope).number().toInt() - firstIndex
+        val begin = if (endIsLength) from.coerceIn(0, text.length) else clamp(from)
+        val stop = when {
+            end == null -> text.length
+            endIsLength -> (from + end.evaluate(scope).number().toInt()).coerceIn(0, text.length)
+            else -> clamp(end.evaluate(scope).number().toInt())
         }
+        Value.Text(if (begin < stop) text.substring(begin, stop) else "")
     }
 
-    private fun valuesEqual(left: PV, right: PV): Boolean = when {
-        left is PV.Flag || right is PV.Flag -> left.bool() == right.bool()
-        left is PV.Num || right is PV.Num -> left.num() == right.num()
-        else -> left.text() == right.text()
-    }
+    // endregion
 
-    /** 关系比较只在两侧都能化成数时有定义; NaN (非数字文本、空串) 一律无结果。 */
-    private fun orderOf(left: PV, right: PV): Int? {
-        val a = left.num()
-        val b = right.num()
-        if (a.isNaN() || b.isNaN()) return null
-        return a.compareTo(b)
+    private companion object {
+        const val MULTIPLY = "×"
+        val WORD_OPERATORS = setOf("and", "or", "div", "mod")
+        val STEP_STARTS = setOf(".", "..", "@", "*")
+
+        /** 长的在前, 保证 `//` 不被切成两个 `/`。 */
+        val SYMBOLS = listOf(
+            "//", "::", "..", "!=", "<=", ">=", "^=", "$=", "*=", "~=", "!~",
+            "`div`", "`mod`", "/", ".", "@", "[", "]", "(", ")", ",", "|", "*", "+", "-", "=", "<", ">",
+        )
     }
 }
 
-sealed class PathPart {
-    object Parent : PathPart()
-    object Current : PathPart()
-    object AllChildren : PathPart()
-    data class Tag(val name: String) : PathPart()
-    data class TagWithPredicate(val tag: String, val predicates: List<String>) : PathPart()
-}
+// endregion
 
-// Extension function for Element to support selectXpath
-fun Element.selectXpath(xpath: String): KsElements {
-    return XPathEvaluator.evaluateElements(xpath, this)
-}
-
-// KClass 版（原 java.lang.Class 版泄漏 JVM 类型, commonMain 不可用）。
-// type 仅用于筛节点种类, 现仅 AnalyzeByXPath 以 Element/Node 调用, 结果最终只保留 Element。
-fun <T : Node> Element.selectXpath(xpath: String, type: KClass<T>): KsElements {
-    val result = XPathEvaluator.evaluate(xpath, this)
-    val elements = KsElements()
-    result.forEach { node ->
-        if (node is Element && type.isInstance(node)) {
-            elements.add(node)
-        }
-    }
-    return elements
-}
+fun Element.selectXpath(xpath: String): KsElements = XPathEvaluator.evaluateElements(xpath, this)

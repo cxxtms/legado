@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.io.encoding.Base64
@@ -669,6 +670,67 @@ abstract class QuickJsEngineTestBase {
             put("lst", list)
         }
         assertEquals("new", list[0])
+    }
+
+    // ============ 旧引擎 (rhino) 书源写法 ============
+
+    /** 规则结果是字符串, 直接传给数值参数 (同 java.timeFormat(result))。 */
+    @Test
+    fun testNumericStringArgument() {
+        assertEquals("ff", QuickJsEngine.eval("Packages.java.lang.Integer.toHexString('255')").toString())
+        assertEquals("ff", QuickJsEngine.eval("Packages.java.lang.Integer.toHexString(' 255.0 ')").toString())
+        assertThrows(ScriptException::class.java) {
+            QuickJsEngine.eval("Packages.java.lang.Integer.toHexString('abc')")
+        }
+    }
+
+    @Test
+    fun testVarArgsPassedOneByOne() {
+        assertEquals("007", QuickJsEngine.eval("Packages.java.lang.String.format('%03d', 7)").toString())
+        assertEquals("1-b", QuickJsEngine.eval("Packages.java.lang.String.format('%d-%s', 1, 'b')").toString())
+        assertEquals("1-b-c", QuickJsEngine.eval("Packages.java.lang.String.format('%d-%s-%s', 1, 'b', 'c')").toString())
+    }
+
+    @Test
+    fun testImportClassTakesSeveralClasses() {
+        val script = "importClass(Packages.java.util.ArrayList, Packages.java.util.HashMap); new HashMap().size()"
+        assertEquals(0, (QuickJsEngine.eval(script) as Number).toInt())
+    }
+
+    @Test
+    fun testImportPackageInUserScript() {
+        val scope = QuickJsEngine.getRuntimeScope(ScriptBindings())
+        try {
+            val script = "importPackage(Packages.java.util); var list = new ArrayList(); list.add(tag); list.size() + tag"
+            val bindings = ScriptBindings().apply { put("tag", "x") }
+            assertEquals("1x", QuickJsEngine.evalInSubScope(script, scope, bindings, null).toString())
+            // 只对调用它的脚本生效
+            val leaked = QuickJsEngine.evalInSubScope("typeof ArrayList", scope, ScriptBindings(), null)
+            assertEquals("undefined", leaked.toString())
+        } finally {
+            scope.close()
+        }
+    }
+
+    @Test
+    fun testJavaStringMethodsOnStrings() {
+        val script = """
+            [ 'a'.equals('a'), 'a'.equals(null), 'Ab'.equalsIgnoreCase('aB'), 'abc'.contains('b'), ''.isEmpty(),
+              '第12章'.matches('第\\d+章'), '第12章'.matches('\\d+'), 'a1b2'.replaceFirst('\\d', '-'),
+              'b'.compareTo('a'), '中'.getBytes('UTF-8').length ].join()
+        """.trimIndent()
+        assertEquals("true,false,true,true,true,true,false,a-b2,1,3", QuickJsEngine.eval(script).toString())
+        assertEquals("01", QuickJsEngine.eval("var out = ''; for (var i in 'ab') out += i; out").toString())
+    }
+
+    @Test
+    fun testStringifyJavaList() {
+        val script = "JSON.stringify(lst) + JSON.stringify({ids: lst}) + JSON.stringify(arr)"
+        val result = QuickJsEngine.eval(script) {
+            put("lst", listOf("a", mapOf("k" to 1)))
+            put("arr", intArrayOf(1, 2))
+        }
+        assertEquals("""["a",{"k":1}]{"ids":["a",{"k":1}]}[1,2]""", result.toString())
     }
 
     // ============ String(java) 返回 toString (修复点: Symbol.toPrimitive 调 Java toString) ============

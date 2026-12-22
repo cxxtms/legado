@@ -11,6 +11,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.IOException
+import kotlin.time.Duration
 
 /**
  * [FileDownloader] 的安卓端实现 (书籍缓存媒体本体等落盘)。
@@ -45,7 +46,9 @@ class AndroidFileDownloader : FileDownloader {
         }.build()
         // 目标目录不存在时由整份写入契约建立 (临时件与目标同目录)
         val targetPath = FileUtilsCommon.getPath(destPath, fileName)
-        val call = OkHttpClientProviders.get().okHttpClient.newCall(request)
+        // 安装包等大文件不限总时长, 断流由读超时发现
+        val client = OkHttpClientProviders.get().okHttpClient.newBuilder().callTimeout(Duration.ZERO).build()
+        val call = client.newCall(request)
         // 等响应头/读块都是阻塞调用, 撤销时中止 call 才能让 execute 及时退回
         val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
             if (cause is CancellationException) call.cancel()

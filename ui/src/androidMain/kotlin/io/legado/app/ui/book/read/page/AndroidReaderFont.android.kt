@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.Cursor
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
 import androidx.core.net.toUri
 import io.legado.app.constant.AppLog
@@ -67,6 +68,38 @@ fun readerLayoutTypeface(fontPath: String): Typeface? {
     return synchronized(loadLock) {
         fontEntries[fontPath]?.let { return it.typeface }
         readAndBuild(fontPath)
+    }
+}
+
+/** 系统内置字体样式在字体路径位置上的标识 (对照原版 AppConfig.systemTypefaces 的 1 / 2)。 */
+internal const val SYSTEM_SERIF_FONT = "system:serif"
+internal const val SYSTEM_MONOSPACE_FONT = "system:monospace"
+
+/** 系统内置字体样式对应的字形; [fontPath] 是字体文件时为 null。 */
+internal fun systemReaderTypeface(fontPath: String): Typeface? = when (fontPath) {
+    "" -> Typeface.SANS_SERIF
+    SYSTEM_SERIF_FONT -> Typeface.SERIF
+    SYSTEM_MONOSPACE_FONT -> Typeface.MONOSPACE
+    else -> null
+}
+
+/**
+ * [fontPath] 在 [weight] 字重下的字形, 取法与原版 `ChapterProvider.getPaints` 相同: 400 / 700 取
+ * NORMAL / BOLD 样式, 其余字重按数值取。字体文件没有对应字重时由系统合成, 所以自定义字体的
+ * 粗体、细体与标题加粗同样生效。
+ *
+ * 排版度量侧与绘制侧都从这里取, 两侧字宽与字形才一致。字体文件只取已读出的结论, 不重读。
+ */
+fun readerStyledTypeface(fontPath: String, weight: Int, italic: Boolean = false): Typeface {
+    val base = systemReaderTypeface(fontPath)
+        ?: readerLayoutTypeface(fontPath)
+        ?: Typeface.SANS_SERIF
+    return when {
+        weight == 400 -> Typeface.create(base, if (italic) Typeface.ITALIC else Typeface.NORMAL)
+        weight == 700 -> Typeface.create(base, if (italic) Typeface.BOLD_ITALIC else Typeface.BOLD)
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> Typeface.create(base, weight, italic)
+        weight > 700 -> Typeface.create(base, if (italic) Typeface.BOLD_ITALIC else Typeface.BOLD)
+        else -> Typeface.create(base, if (italic) Typeface.ITALIC else Typeface.NORMAL)
     }
 }
 

@@ -40,3 +40,12 @@ private fun reportFontLoadFailure(path: String, reason: String, cause: Throwable
     AppLog.put("正文字体加载失败, 回落默认字体: $path\n$reason", cause)
     return null
 }
+
+actual fun systemReaderFontPath(): String = ""
+
+actual fun styledReaderFontFamily(
+    family: FontFamily,
+    fontPath: String,
+    weight: Int,
+    italic: Boolean,
+): FontFamily = family

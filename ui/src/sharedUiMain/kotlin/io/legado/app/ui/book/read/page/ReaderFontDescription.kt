@@ -29,7 +29,7 @@ data class ReaderFontDescription(
     /**
      * 字体家族加载缓存身份；自定义字体失败后仍按 [defaultAlias] 回退。
      *
-     * [weight] 刻意不参与：它由 [androidx.compose.ui.text.TextStyle.fontWeight] 应用，切换粗细
+     * [weight] 刻意不参与：它由 [ReaderFonts] 与 `TextStyle.fontWeight` 应用，切换粗细
      * 不应重新读取同一个字体文件。描述对象本身仍是 data class，完整相等性继续包含字重。
      */
     val familyIdentity: String

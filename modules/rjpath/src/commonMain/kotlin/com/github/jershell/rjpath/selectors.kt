@@ -211,4 +211,18 @@ class UnionSelector(private val selectors: List<Selector>) : Selector {
 // Filter that is always true (for [@] expression)
 internal object TrueFilterExpression : FilterExpression {
     override fun evaluate(node: Node): Boolean = true
-} 
+}
+
+/** 路径末尾的 `length()`: 数组/对象的元素个数, 字符串的长度。 */
+internal object LengthSelector : Selector {
+    override fun select(node: Node): List<Node> {
+        val value = node.value
+        val length = when {
+            value is JsonArray -> value.size
+            value is JsonObject -> value.size
+            value is JsonPrimitive && value.isString -> value.content.length
+            else -> return emptyList()
+        }
+        return listOf(Node(JsonPrimitive(length), Location.Property("length()", node.location)))
+    }
+}

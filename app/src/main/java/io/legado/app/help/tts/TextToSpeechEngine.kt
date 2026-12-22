@@ -38,7 +38,7 @@ class TextToSpeechEngine(private val engineName: String? = null) {
     var progressListener: UtteranceProgressListener? = null
         set(value) {
             field = value
-            tts?.setOnUtteranceProgressListener(value)
+            tts?.setOnUtteranceProgressListener(value?.let(::ChunkMergingListener))
         }
 
     private var tts: TextToSpeech? = null
@@ -81,7 +81,7 @@ class TextToSpeechEngine(private val engineName: String? = null) {
             error?.invoke(status)
             return
         }
-        progressListener?.let { tts?.setOnUtteranceProgressListener(it) }
+        progressListener?.let { tts?.setOnUtteranceProgressListener(ChunkMergingListener(it)) }
         isReady = true
         val block = pendingOnReady
         pendingOnReady = null
@@ -91,14 +91,32 @@ class TextToSpeechEngine(private val engineName: String? = null) {
 
     /** 立即播放(清空已有队列)。 */
     fun speak(text: String, utteranceId: String? = null): Int {
-        return tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-            ?: TextToSpeech.ERROR
+        return submit(text, TextToSpeech.QUEUE_FLUSH, utteranceId)
     }
 
     /** 追加到队列尾部。 */
     fun enqueue(text: String, utteranceId: String? = null): Int {
-        return tts?.speak(text, TextToSpeech.QUEUE_ADD, null, utteranceId)
-            ?: TextToSpeech.ERROR
+        return submit(text, TextToSpeech.QUEUE_ADD, utteranceId)
+    }
+
+    /**
+     * 超过系统单次上限的文本会被引擎整段拒绝 (返回 ERROR), 拆块排队后仍按一次朗读回调。
+     * 上限减一: 旧版系统在长度恰好等于上限时也拒绝。
+     */
+    private fun submit(text: String, queueMode: Int, utteranceId: String?): Int {
+        val engine = tts ?: return TextToSpeech.ERROR
+        val chunks = splitSpeechText(text, TextToSpeech.getMaxSpeechInputLength() - 1)
+        if (chunks.size == 1) return engine.speak(text, queueMode, null, utteranceId)
+        chunks.forEachIndexed { index, range ->
+            val chunkId = utteranceId?.let {
+                ChunkedUtterance(it, range.first, index == 0, index == chunks.lastIndex).encode()
+            }
+            val mode = if (index == 0) queueMode else TextToSpeech.QUEUE_ADD
+            if (engine.speak(text.substring(range), mode, null, chunkId) == TextToSpeech.ERROR) {
+                return TextToSpeech.ERROR
+            }
+        }
+        return TextToSpeech.SUCCESS
     }
 
     fun setSpeechRate(rate: Float) {

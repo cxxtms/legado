@@ -84,11 +84,14 @@ object MangaSourceMapper {
 
     /** 详情刷新字段写回 (WebBook.getBookInfoAwait 语义: canReName=false 时保留用户已有名)。 */
     fun applyTo(book: Book, manga: SManga, canReName: Boolean) {
-        if (canReName || book.name.isBlank()) book.name = manga.title
-        if (canReName || book.author.isBlank()) book.author = manga.author.orEmpty()
-        book.kind = manga.displayKind
-        book.coverUrl = manga.thumbnail_url
-        book.intro = manga.description
+        // 插件详情页常只填部分字段 (title 是 lateinit, 没填时读取直接抛): 没给的保留列表页已有的值
+        val title = runCatching { manga.title }.getOrNull()
+        if (!title.isNullOrBlank() && (canReName || book.name.isBlank())) book.name = title
+        val author = manga.author
+        if (!author.isNullOrBlank() && (canReName || book.author.isBlank())) book.author = author
+        manga.displayKind.takeIf { it.isNotBlank() }?.let { book.kind = it }
+        manga.thumbnail_url?.takeIf { it.isNotBlank() }?.let { book.coverUrl = it }
+        manga.description?.takeIf { it.isNotBlank() }?.let { book.intro = it }
     }
 
     /** 由虚拟书源 URL + 插件侧 manga.url 构成 Book.bookUrl。 */

@@ -391,11 +391,15 @@ class AudioPlaySession(private val host: AudioPlaySessionHost) :
         if (host.scope.isActive) {
             host.scope.launch(mainDispatcher) { endSessionInternal() }
         } else {
-            // Android onDestroy 在 super.onDestroy() 后才调本函数: lifecycleScope 已取消,
-            // 此处发生在主线程, 同步执行会话收尾。
             endSessionInternal()
         }
     }
+
+    /**
+     * 当场收尾, 只能在主线程调。宿主马上要销毁时用它: 此时 [endSession] 投出去的协程会先被
+     * 作用域取消, 收尾一步也不执行 (进度不落库、状态停在"播放中"、唤醒锁不放)。
+     */
+    fun endSessionNow() = endSessionInternal()
 
     private fun endSessionInternal() {
         if (!isRunning) return
@@ -455,6 +459,8 @@ class AudioPlaySession(private val host: AudioPlaySessionHost) :
 
     internal fun stopFailedPlayback(valid: () -> Boolean): Boolean {
         if (!isRunning || !valid()) return false
+        // 本次已停播: 之后手动重播或切章仍可各自换一次新地址
+        hasRefreshedOnPlayError = false
         isPaused = true
         ReadTimeRecorder.end(ReadTimeRecorder.Source.AUDIO)
         AudioPlayShared.savePlaybackVariables()

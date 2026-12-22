@@ -1,6 +1,7 @@
 package io.legado.app.model.manga
 
 import eu.kanade.tachiyomi.source.model.SManga
+import io.legado.app.data.entities.Book
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -66,5 +67,40 @@ class MangaSourceMapperTest {
         assertEquals("简介", searchBook.intro)
         assertEquals("https://img.example.com/c.jpg", searchBook.coverUrl)
         assertEquals(searchBook.bookUrl, searchBook.tocUrl)
+    }
+
+    @Test
+    fun `详情没带的字段保留列表页已有的值`() {
+        val book = Book(
+            name = "列表页书名", author = "列表页作者", kind = "热血",
+            coverUrl = "https://img.example.com/list.jpg", intro = "列表页简介",
+        )
+        // 很多扩展的详情页不填标题, 此时读 title 会抛 UninitializedPropertyAccessException
+        MangaSourceMapper.applyTo(book, SManga.create().apply { description = "详情简介" }, true)
+
+        assertEquals("列表页书名", book.name)
+        assertEquals("列表页作者", book.author)
+        assertEquals("热血", book.kind)
+        assertEquals("https://img.example.com/list.jpg", book.coverUrl)
+        assertEquals("详情简介", book.intro)
+    }
+
+    @Test
+    fun `详情带了的字段照常更新`() {
+        val book = Book(name = "旧名", author = "旧作者", coverUrl = "old", intro = "old")
+        val details = SManga.create().apply {
+            title = "新名"
+            author = "新作者"
+            thumbnail_url = "new"
+            description = "新简介"
+            status = SManga.ONGOING
+        }
+        MangaSourceMapper.applyTo(book, details, false)
+        assertEquals("旧名" to "旧作者", book.name to book.author)
+
+        MangaSourceMapper.applyTo(book, details, true)
+        assertEquals("新名" to "新作者", book.name to book.author)
+        assertEquals("new" to "新简介", book.coverUrl to book.intro)
+        assertEquals("连载", book.kind)
     }
 }

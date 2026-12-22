@@ -19,6 +19,8 @@ import io.legado.app.help.extension.model.InstallStep
 import io.legado.app.help.extension.model.MangaExtension
 import io.legado.app.help.extension.util.ExtensionLoader
 import io.legado.app.help.extension.MangaExtensionHostProviders
+import io.legado.app.help.image.MangaPluginImageFetcherProviders
+import io.legado.app.help.image.PluginImageUrl
 import io.legado.app.constant.BookSourceType
 import io.legado.app.model.anime.AnimePluginSources
 import io.legado.app.model.anime.AnimeSourceMapper
@@ -29,8 +31,6 @@ import io.legado.app.model.webBook.pluginFilterSessionOf
 import java.io.File
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -124,15 +124,11 @@ class MangaExtensionRemoteInstrumentedTest {
         val imgUrls = Regex("""src="([^"]+)"""").findAll(content).map { it.groupValues[1] }.toList()
         assertTrue("正文无图片 URL: ${content.take(200)}", imgUrls.isNotEmpty())
 
-        // 真实下载首图 (验证防盗链头经虚拟源 header 注入)
-        val request = Request.Builder().url(imgUrls.first()).apply {
-            bookSource.getHeaderMap().forEach { (k, v) -> header(k, v) }
-        }.build()
-        OkHttpClient().newCall(request).execute().use { resp ->
-            assertTrue("首图 HTTP ${resp.code}", resp.isSuccessful)
-            val bytes = resp.body.bytes()
-            assertTrue("首图字节过小: ${bytes.size}", bytes.size > 1024)
-        }
+        // 真实下载首图 (正文里是内部协议地址, 与应用内一样交给扩展自身的 client 下载)
+        val (sourceId, encodedUrl) = PluginImageUrl.parse(imgUrls.first())
+            ?: error("不是插件图片地址: ${imgUrls.first()}")
+        val bytes = MangaPluginImageFetcherProviders.getOrNull()?.fetchImage(sourceId, encodedUrl)
+        assertTrue("首图下载失败或过小: ${bytes?.size}", (bytes?.size ?: 0) > 1024)
     }
 
     @Test

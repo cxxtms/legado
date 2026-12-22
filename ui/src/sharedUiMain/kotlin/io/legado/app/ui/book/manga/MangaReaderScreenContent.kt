@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookSource
 import io.legado.app.help.toast.Toasters
@@ -77,6 +78,7 @@ import io.legado.app.ui.compose.platform.readerDirectionalKeys
 import io.legado.app.ui.compose.platform.rememberCustomPageKeys
 import io.legado.app.ui.compose.theme.AppTheme
 import io.legado.app.ui.compose.theme.AppTheme.DesignTokens
+import io.legado.app.ui.root.OnRouteLifecycle
 import kotlin.math.abs
 import kotlinx.coroutines.flow.first
 import legado.ui.generated.resources.Res
@@ -442,7 +444,7 @@ fun MangaReaderScreenContent(
     // 仅在滚动彻底停止后装填居中页 GIF, 避免滑动途中提前播完停在末帧
     renderState.onScrollIdle = { renderState.syncGifAutoNextForCurrentPage() }
     renderState.onGifTurnPage = { scrollPageTo(1, silent = true) }
-    renderState.onAutoPageTick = { scrollPageTo(1) }
+    renderState.onAutoPageTick = { scrollPageTo(1, silent = true) }
     // 长按当前居中页图片 → 保存 (对照 app 端 onLongTap)
     renderState.onLongTap = {
         val item = items.getOrNull(renderState.centerItemIndex())
@@ -472,9 +474,18 @@ fun MangaReaderScreenContent(
     }
 
     // 自动翻页 (对照 app 端 applyAutoPage): 横向按页定时翻, 纵向匀速滚动
-    LaunchedEffect(autoPageEnabled, horizontal, renderState.autoSpeed) {
-        renderState.setAutoPageEnabled(autoPageEnabled && horizontal)
-        renderState.setAutoScrollEnabled(autoPageEnabled && !horizontal)
+    // 菜单打开或本页不在前台 (被压栈/退后台) 时暂停, 恢复后重新开始
+    // (对照原版 upSystemUiVisibility 与 onPause/onResume 开关 ScrollTimer)
+    var pageResumed by remember { mutableStateOf(false) }
+    OnRouteLifecycle(
+        minState = Lifecycle.State.RESUMED,
+        onEnter = { pageResumed = true },
+        onLeave = { pageResumed = false },
+    )
+    val autoPageRunning = autoPageEnabled && !menuVisible && pageResumed
+    LaunchedEffect(autoPageRunning, horizontal, renderState.autoSpeed) {
+        renderState.setAutoPageEnabled(autoPageRunning && horizontal)
+        renderState.setAutoScrollEnabled(autoPageRunning && !horizontal)
     }
 
     // 内容就绪后消费定位请求 (对照 app 端 upContent: submitList 回调里 scrollToPositionWithOffset)。

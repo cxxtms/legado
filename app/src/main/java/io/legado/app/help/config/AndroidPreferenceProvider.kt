@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 import io.legado.app.App
 import io.legado.app.utils.defaultSharedPreferences
+import io.legado.app.utils.getFloatLenient
+import io.legado.app.utils.getLongLenient
 
 /**
  * [PreferenceProvider] 安卓端实现。
@@ -68,10 +70,10 @@ class AndroidPreferenceProvider : PreferenceProvider {
         prefs.getBoolean(key, default)
 
     override fun getLong(key: String, default: Long): Long =
-        prefs.getLong(key, default)
+        prefs.getLongLenient(key, default)
 
     override fun getFloat(key: String, default: Float): Float =
-        prefs.getFloat(key, default)
+        prefs.getFloatLenient(key, default)
 
     override fun putString(key: String, value: String?) {
         prefs.edit {

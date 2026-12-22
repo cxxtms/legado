@@ -2,6 +2,8 @@ package io.legado.app.ui.book.read.page
 
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.Typeface
+import io.legado.app.constant.PreferKey
+import io.legado.app.help.config.PreferenceProviders
 
 /**
  * Android actual: 走 [readerFontTypeface], content 地址 (SAF 字体目录里的文件) 与普通路径
@@ -13,4 +15,18 @@ import androidx.compose.ui.text.font.Typeface
  * 从未建出字形才登记读不到, 由 [resolveReaderFontFamily] 回落默认字体。
  */
 actual fun loadReaderFontFamily(path: String): FontFamily? =
-    readerFontTypeface(path)?.let { FontFamily(Typeface(it)) }
+    (systemReaderTypeface(path) ?: readerFontTypeface(path))?.let { FontFamily(Typeface(it)) }
+
+actual fun systemReaderFontPath(): String =
+    when (PreferenceProviders.get().getInt(PreferKey.systemTypefaces)) {
+        1 -> SYSTEM_SERIF_FONT
+        2 -> SYSTEM_MONOSPACE_FONT
+        else -> ""
+    }
+
+actual fun styledReaderFontFamily(
+    family: FontFamily,
+    fontPath: String,
+    weight: Int,
+    italic: Boolean,
+): FontFamily = FontFamily(Typeface(readerStyledTypeface(fontPath, weight, italic)))

@@ -96,7 +96,7 @@ object BookContent {
             ?: bookChapter
         if (workingChapter !== bookChapter) analyzeRule.chapter = workingChapter
         var contentData = analyzeContent(
-            book, baseUrl, body, contentRule, workingChapter, bookSource, mNextChapterUrl
+            book, baseUrl, redirectUrl, body, contentRule, workingChapter, bookSource, mNextChapterUrl
         )
         contentList.add(contentData.first)
         if (contentData.second.isNotEmpty() && mNextChapterUrl == null && workingChapter.index < book.totalChapterNum - 1) throw Exception(
@@ -123,6 +123,7 @@ object BookContent {
                     contentData = analyzeContent(
                         book,
                         nextUrl,
+                        res.url,
                         nextBody,
                         contentRule,
                         workingChapter,
@@ -153,6 +154,7 @@ object BookContent {
                 analyzeContent(
                     book,
                     urlStr,
+                    res.url,
                     res.body!!,
                     contentRule,
                     workingChapter,
@@ -167,8 +169,6 @@ object BookContent {
             }
         }
         var contentStr = contentList.joinToString("\n")
-        if (!book.isVideo && !book.isAudio && !book.isRss) contentStr =
-            HtmlFormatter.formatKeepImg(contentStr, redirectUrl)
         //全文替换
         val replaceRegex = contentRule.replaceRegex
         if (!replaceRegex.isNullOrEmpty()) {
@@ -205,6 +205,7 @@ object BookContent {
     private suspend fun analyzeContent(
         book: Book,
         baseUrl: String,
+        redirectUrl: String,
         body: String,
         contentRule: ContentRule,
         chapter: BookChapter,
@@ -215,12 +216,17 @@ object BookContent {
     ): Pair<String, List<String>> {
         val analyzeRule = AnalyzeRuleFactories.create(book, bookSource)
         analyzeRule.setContent(body, baseUrl)
+        analyzeRule.setRedirectUrl(redirectUrl)
         analyzeRule.coroutineContext = currentCoroutineContext()
         analyzeRule.nextChapterUrl = nextChapterUrl
         val nextUrlList = arrayListOf<String>()
         analyzeRule.chapter = chapter
         //获取正文
-        val content = analyzeRule.getString(contentRule.content, unescape = false)
+        var content = analyzeRule.getString(contentRule.content, unescape = false)
+        // 按本页地址整理: 后续页的相对图片地址不能用第一页的地址拼
+        if (!book.isVideo && !book.isAudio && !book.isRss) {
+            content = HtmlFormatter.formatKeepImg(content, redirectUrl)
+        }
         //获取下一页链接
         if (getNextPageUrl) {
             val nextUrlRule = contentRule.nextContentUrl

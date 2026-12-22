@@ -5,6 +5,7 @@ import com.fleeksoft.ksoup.nodes.Element
 import com.fleeksoft.ksoup.nodes.Node
 import com.fleeksoft.ksoup.nodes.TextNode
 import io.legado.app.constant.AppPattern
+import io.legado.app.utils.scan.TagScan
 import kotlin.math.roundToInt
 
 const val INLINE_START = '\uFFF9'
@@ -346,13 +347,19 @@ object HtmlFormatter {
                 str.append(oo)
             }
         } else {
-            val content = Ksoup.parse(html, redirectUrl ?: "").body()
+            val content = Ksoup.parse(TagScan.escapeQuotedParams(html), redirectUrl ?: "").body()
             val nodes = ArrayDeque<StyledNode>()
             nodes.add(StyledNode(content, InlineState()))
 
             var lastIsBlock = true // 初始视为块开始，触发首行缩进
+            var lastChar = ' ' // 上一段行内文字的末字符
+            var pendingSpace = false // 上一段行内文字之后有空白
 
-            fun appendInline(text: String, align: Char) {
+            fun appendInline(text: String, plainText: String, align: Char) {
+                // 英文的 `He <i>never</i> did` 靠标签外的空格分词; 中文之间的空白只是排版, 不保留
+                if (pendingSpace && !lastIsBlock && !lastChar.isCjk() && !plainText.first().isCjk()) str.append(' ')
+                pendingSpace = false
+                lastChar = plainText.last()
                 if (lastIsBlock) {
                     if (str.isNotEmpty()) str.append("\n")
                     if (align == 'C' || align == 'R') {
@@ -385,22 +392,19 @@ object HtmlFormatter {
                 val state = styled.state
                 when (node) {
                     is TextNode -> {
-                        val text = sanitizeInlineMarks(node.getWholeText()).trim()
-                        if (text.isNotEmpty()) appendInline(styledText(text, state), state.align)
+                        val rawText = sanitizeInlineMarks(node.getWholeText())
+                        val text = rawText.trim()
+                        if (rawText.firstOrNull()?.isWhitespace() == true) pendingSpace = true
+                        if (text.isNotEmpty()) {
+                            appendInline(styledText(text, state), text, state.align)
+                            pendingSpace = rawText.last().isWhitespace()
+                        }
                     }
 
                     is Element -> {
                         val tagName = node.tagName()
                         if (tagName == "img") {
-                            val src = when {
-                                node.hasAttr("data-src") -> node.absUrl("data-src")
-                                    .ifEmpty { node.attr("data-src") }
-
-                                node.hasAttr("data-original") -> node.absUrl("data-original")
-                                    .ifEmpty { node.attr("data-original") }
-
-                                else -> node.absUrl("src").ifEmpty { node.attr("src") }
-                            }
+                            val src = absoluteImageUrl(redirectUrl, imageUrl(node))
                             str.append("<img src=\"$src\"")
                             node.attribute("style")?.let { str.append(" style=\"${it.value}\"") }
                             node.attribute("onclick")
@@ -409,7 +413,7 @@ object HtmlFormatter {
                             lastIsBlock = false
                         } else if (tagName == "ruby" && node.getElementsByTag("img").isEmpty()) {
                             val rubyText = buildRuby(node)
-                            if (rubyText.isNotEmpty()) appendInline(styledText(rubyText, state), state.align)
+                            if (rubyText.isNotEmpty()) appendInline(styledText(rubyText, state), rubyText, state.align)
                         } else {
                             val isBlock = node.isBlock() || tagName == "br"
                             if (isBlock) {
@@ -427,6 +431,24 @@ object HtmlFormatter {
             }
         }
         return str.toString()
+    }
+
+    /** 中日文字与全角标点。 */
+    private fun Char.isCjk(): Boolean = this in '\u2E80'..'\u9FFF' || this in '\uF900'..'\uFAFF' ||
+        this in '\uFE30'..'\uFE4F' || this in '\uFF00'..'\uFFEF' || isSurrogate()
+
+    /** 懒加载的图片把真实地址放在 data-src 等属性里, src 只是占位图; 但带请求参数的 src 是书源拼好的, 优先。 */
+    private fun imageUrl(img: Element): String {
+        val src = img.attr("src")
+        if (AppPattern.urlParamPattern.containsMatchIn(src)) return src
+        return img.attr("data-src").ifEmpty { img.attr("data-original") }.ifEmpty { src }
+            .ifEmpty { img.attributes().firstOrNull { it.key.startsWith("data-") }?.value.orEmpty() }
+    }
+
+    private fun absoluteImageUrl(baseUrl: String?, url: String): String {
+        val param = AppPattern.urlParamPattern.find(url) ?: return NetworkUtils.getAbsoluteURL(baseUrl, url)
+        val path = url.substring(0, param.range.first)
+        return NetworkUtils.getAbsoluteURL(baseUrl, path) + "," + url.substring(param.range.last + 1)
     }
 
     private fun sanitizeInlineMarks(text: String): String {

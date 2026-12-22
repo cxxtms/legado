@@ -523,19 +523,12 @@ namespace {
         return result;
     }
 
-    // Symbol.iterator 工厂函数: 把 Java List/Array 转成 JS Array 并返回其迭代器
-    // for...of 会调用 obj[Symbol.iterator]() 获取迭代器, 本函数即为此调用的返回值。
-    // this_val 是 Java List/Array 对象 (JavaObject class 实例)
-    // 实现: 拷贝 Java 集合元素到 JS Array, 返回 Array.prototype.values 的调用结果
-    // (Array 的默认迭代器), 复用 QuickJS 内置 Array 迭代器逻辑。
-    // 注意: 用 JSCFunction 签名 (而非 JSCFunctionData), 因为 this_val 已携带
-    // Java 对象引用, 无需额外 func_data。
-    JSValue jsJavaListSymbolIterator(JSContext *ctx, JSValueConst this_val,
-                                     int argc, JSValueConst *argv) {
+    // 把 Java List/Array (this_val) 的元素拷贝到一个真正的 JS Array。
+    JSValue copyJavaListToJsArray(JSContext *ctx, JSValueConst this_val) {
         JNIEnv *env = getJniEnv();
         if (!env) {
             // 契约: 返回 JS_EXCEPTION 必须先设置 ctx 异常 slot
-            return JS_ThrowInternalError(ctx, "JNI env unavailable for Symbol.iterator");
+            return JS_ThrowInternalError(ctx, "JNI env unavailable for list copy");
         }
         ensureBridgeInited(env);
         if (!g_listCls) {
@@ -544,7 +537,7 @@ namespace {
 
         jobject javaObj = JavaObjectClass::getJavaObject(ctx, this_val);
         if (!javaObj) {
-            return JS_ThrowTypeError(ctx, "Symbol.iterator on non-Java object");
+            return JS_ThrowTypeError(ctx, "list copy on non-Java object");
         }
 
         // 创建 JS Array
@@ -599,6 +592,26 @@ namespace {
             }
         }
 
+        return arr;
+    }
+
+    // toJSON: JSON.stringify(javaList) 要得到 [..] 而不是 {"0":..} (对齐 rhino NativeJSON.javaToJSON)
+    JSValue jsJavaListToJson(JSContext *ctx, JSValueConst this_val,
+                             int argc, JSValueConst *argv) {
+        return copyJavaListToJsArray(ctx, this_val);
+    }
+
+    // Symbol.iterator 工厂函数: 把 Java List/Array 转成 JS Array 并返回其迭代器
+    // for...of 会调用 obj[Symbol.iterator]() 获取迭代器, 本函数即为此调用的返回值。
+    // this_val 是 Java List/Array 对象 (JavaObject class 实例)
+    // 实现: 拷贝 Java 集合元素到 JS Array, 返回 Array.prototype.values 的调用结果
+    // (Array 的默认迭代器), 复用 QuickJS 内置 Array 迭代器逻辑。
+    // 注意: 用 JSCFunction 签名 (而非 JSCFunctionData), 因为 this_val 已携带
+    // Java 对象引用, 无需额外 func_data。
+    JSValue jsJavaListSymbolIterator(JSContext *ctx, JSValueConst this_val,
+                                     int argc, JSValueConst *argv) {
+        JSValue arr = copyJavaListToJsArray(ctx, this_val);
+        if (JS_IsException(arr)) return arr;
         // 返回 Array 的 [Symbol.iterator]() 结果
         // Array.prototype.values 返回 Array 的默认迭代器 (value iterator)
         // for...of 通过此迭代器的 next() 方法逐个获取元素
@@ -935,6 +948,11 @@ JSValue JavaObjectClass::getProperty(JSContext *ctx, JSValueConst obj, JSAtom at
         // 矛盾状态, 后续 JS_GetException 拿到的就是这条 stale 异常,
         // 触发 ref_count 错乱。propagate 异常更安全。
         return JS_EXCEPTION;
+    }
+
+    if (std::strcmp(name, "toJSON") == 0 && isJavaListOrArray(env, javaObj)) {
+        JS_FreeCString(ctx, name);
+        return JS_NewCFunction(ctx, jsJavaListToJson, "toJSON", 0);
     }
 
     jstring jname = env->NewStringUTF(name);

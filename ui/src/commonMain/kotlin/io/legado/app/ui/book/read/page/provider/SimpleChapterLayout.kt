@@ -115,6 +115,8 @@ class SimpleChapterLayout(
     /** 段首标点悬挂（默认 false = 引号占正文首半字，与迁移前一致）。 */
     val hangFirstPunctuation: Boolean = false,
     val styleMeasurers: StyleMeasurers? = null,
+    /** 按原版规则排版正文与标题，见 [ParagraphLayoutEngine.layoutParagraph]。 */
+    val classicTypesetting: Boolean = false,
 ) {
 
     /**
@@ -187,6 +189,7 @@ class SimpleChapterLayout(
                 } else titleLine
 
                 val metrics = ParagraphLayoutEngine.layoutParagraph(
+                    classicTypesetting = classicTypesetting,
                     text = titleText,
                     measurer = titleMeasurer,
                     visibleWidth = visibleWidth,
@@ -229,6 +232,7 @@ class SimpleChapterLayout(
                 } else line
 
                 val metrics = ParagraphLayoutEngine.layoutParagraph(
+                    classicTypesetting = classicTypesetting,
                     text = lineWithReview,
                     measurer = measurer,
                     visibleWidth = visibleWidth,
@@ -274,6 +278,7 @@ class SimpleChapterLayout(
             indentChar = indentChar,
             // 两端对齐各档余量上限的基准（clreq 6.2.2.4），与 Phase 1 挤压取同一个汉字宽
             cnCharWidth = ParagraphLayoutEngine.cnCharWidth(measurer),
+            classicTypesetting = classicTypesetting,
             columnFactory = SimpleColumnFactory(),
         )
 
@@ -381,6 +386,7 @@ class SimpleChapterLayout(
                     } else emptyList()
 
                     val metrics = ParagraphLayoutEngine.layoutParagraph(
+                        classicTypesetting = classicTypesetting,
                         text = lineWithReview,
                         measurer = measurer,
                         visibleWidth = visibleWidth,
@@ -420,6 +426,7 @@ class SimpleChapterLayout(
                             } else {
                                 if (tmp.isNotEmpty()) {
                                     val metrics = ParagraphLayoutEngine.layoutParagraph(
+                                        classicTypesetting = classicTypesetting,
                                         text = tmp.toString(),
                                         measurer = measurer,
                                         visibleWidth = visibleWidth,
@@ -483,6 +490,7 @@ class SimpleChapterLayout(
                     }
                     if (tmp.isNotEmpty()) {
                         val metrics = ParagraphLayoutEngine.layoutParagraph(
+                            classicTypesetting = classicTypesetting,
                             text = tmp.toString(),
                             measurer = measurer,
                             visibleWidth = visibleWidth,

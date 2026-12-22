@@ -256,16 +256,66 @@ function JavaImporter() {
     });
 }
 
-function importClass(clazz) {
-    if (!clazz || !clazz.name) return;
-    var name = clazz.name;
-    var simpleName = name.substring(name.lastIndexOf('.') + 1);
-    globalThis[simpleName] = clazz;
+function importClass() {
+    Array.prototype.slice.call(arguments).forEach(function(clazz) {
+        if (!clazz || !clazz.name) return;
+        var name = clazz.name;
+        globalThis[name.substring(name.lastIndexOf('.') + 1)] = clazz;
+    });
 }
 
-function importPackage(pkg) {
-    // no-op: QuickJS 无法枚举 Java 包下所有类
+// 包内的类无法枚举: 把 JavaImporter 挂成当前 bindings 的原型, 由 __evalUserScript 的 with 按名查找。
+// 只对调用它的这段脚本生效; 不在用户脚本内 (空栈) 时没有可挂的对象, 不生效。
+function importPackage() {
+    var bindings = __bindingsStack__[__bindingsStack__.length - 1];
+    if (!bindings) return;
+    if (!bindings.__importer__) {
+        var importer = JavaImporter();
+        Object.defineProperty(bindings, '__importer__', { value: importer });
+        Object.setPrototypeOf(bindings, importer);
+    }
+    bindings.__importer__.importPackage.apply(null, arguments);
 }
+
+// ============ Java String 方法 ============
+// 旧引擎里 java.xxx() 返回的是 Java String, 书源会调 equals/contains 等 Java 方法; 这里返回的是 JS
+// 字符串, 补上 JS 没有的那些。同名而语义不同的 (length()/replaceAll/split) 保持 JS 语义。
+(function() {
+    function regex(pattern) { return new RegExp(pattern); }
+    var methods = {
+        equals: function(other) {
+            return other !== null && other !== undefined && String(this) === String(other);
+        },
+        equalsIgnoreCase: function(other) {
+            return other !== null && other !== undefined &&
+                String(this).toLowerCase() === String(other).toLowerCase();
+        },
+        contains: function(other) { return String(this).indexOf(String(other)) !== -1; },
+        isEmpty: function() { return this.length === 0; },
+        matches: function(pattern) { return regex('^(?:' + pattern + ')${'$'}').test(String(this)); },
+        replaceFirst: function(pattern, replacement) {
+            return String(this).replace(regex(pattern), String(replacement));
+        },
+        compareTo: function(other) {
+            var self = String(this), target = String(other);
+            var limit = Math.min(self.length, target.length);
+            for (var i = 0; i < limit; i++) {
+                var diff = self.charCodeAt(i) - target.charCodeAt(i);
+                if (diff !== 0) return diff;
+            }
+            return self.length - target.length;
+        },
+        getBytes: function(charset) {
+            var text = new Packages.java.lang.String(String(this));
+            return charset === undefined ? text.getBytes() : text.getBytes(charset);
+        }
+    };
+    Object.keys(methods).forEach(function(name) {
+        Object.defineProperty(String.prototype, name, {
+            value: methods[name], writable: true, configurable: true, enumerable: false
+        });
+    });
+})();
 
 // ============ JavaAdapter ============
 

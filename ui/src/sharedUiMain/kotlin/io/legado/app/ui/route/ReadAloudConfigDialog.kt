@@ -20,6 +20,7 @@ import io.legado.app.help.config.PreferenceProviders
 import io.legado.app.help.coroutine.IoDispatcher
 import io.legado.app.help.storage.BackupFileOps
 import io.legado.app.help.tts.OneShotTts
+import io.legado.app.help.tts.SystemTtsEngineInfo
 import io.legado.app.model.ActiveReadBookRegistry
 import io.legado.app.service.defaultTtsEngineConfig
 import io.legado.app.ui.book.read.config.ReadAloudConfigScreen
@@ -112,6 +113,14 @@ private fun ReadAloudConfigContent(
     }
     var showSpeakEngineDialog by remember { mutableStateOf(false) }
     var showTtsUrlInput by remember { mutableStateOf(false) }
+
+    // 每次打开重新列出, 期间新装的引擎下次打开就能看到
+    var systemEngines by remember { mutableStateOf(emptyList<SystemTtsEngineInfo>()) }
+    LaunchedEffect(showSpeakEngineDialog) {
+        if (showSpeakEngineDialog) {
+            systemEngines = PlatformCapabilityProviders.get().listSystemTtsEngines()
+        }
+    }
 
     // 朗读试听器 (行/编辑器测试共用; 关闭对话框时停声)
     // 一次性朗读器 (行/编辑器试听共用, 强制指定引擎不走配置; 关闭对话框时停声)
@@ -209,6 +218,7 @@ private fun ReadAloudConfigContent(
                 pushExportDispatch("httpTts.json", GSON.toJson(engines), "application/json")
             },
             onDismiss = { showSpeakEngineDialog = false },
+            systemEngines = systemEngines,
         )
     }
 

@@ -53,6 +53,8 @@ import io.legado.app.help.copyToFileAtomically
 import io.legado.app.help.file.AndroidDirAuthorizations
 import io.legado.app.help.i18n.androidAppString
 import io.legado.app.help.toast.Toasters
+import io.legado.app.help.tts.SystemTtsEngineInfo
+import io.legado.app.help.tts.installedTtsEngines
 import io.legado.app.lib.permission.Permissions
 import io.legado.app.lib.permission.PermissionsCompat
 import io.legado.app.lib.theme.MonetColorExtract
@@ -553,6 +555,9 @@ class AndroidPlatformCapabilities(
     override fun openTtsSettings() {
         IntentHelp.openTTSSetting()
     }
+
+    override suspend fun listSystemTtsEngines(): List<SystemTtsEngineInfo> =
+        withContext(IO) { App.instance.packageManager.installedTtsEngines() }
 
     // 对照 ReadAloudConfigDialog 的"+"按钮/行编辑: 其他端经 showOverlay("httpTtsEdit") 弹共享编辑窗口
     override fun showHttpTtsEditDialog(engine: HttpTTS?) {

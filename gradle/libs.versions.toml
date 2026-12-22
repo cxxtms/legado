@@ -258,6 +258,8 @@ commons-compress = { module = "org.apache.commons:commons-compress", version.ref
 zstd-java = { module = "org.replikativ:zstd-java", version.ref = "zstdJava" }
 desugar-jdk = { module = "com.android.tools:desugar_jdk_libs_nio", version.ref = "desugar" }
 ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "cmp" }
+compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4", version.ref = "composeMultiplatform-jvm" }
+compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest", version.ref = "composeMultiplatform-jvm" }
 xz = { module = "org.tukaani:xz", version.ref = "xz" }
 pdfbox = { module = "org.apache.pdfbox:pdfbox", version.ref = "pdfbox" }
 jaudiotagger = { module = "net.jthink:jaudiotagger", version.ref = "jaudiotagger" }

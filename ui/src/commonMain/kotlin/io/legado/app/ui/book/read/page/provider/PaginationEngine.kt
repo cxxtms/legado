@@ -47,6 +47,8 @@ data class PaginationConfig(
      * （clreq 6.2.2.4 的 1/2 / 1/4 汉字宽）。<=0 时不拉伸，余量留在行尾。
      */
     val cnCharWidth: Float = 0f,
+    /** 按原版规则两端对齐：行内有多个空格时余量均摊到空格，否则均摊到每个字间；长标题同样对齐。 */
+    val classicTypesetting: Boolean = false,
     val columnFactory: ColumnFactory? = null,
 )
 
@@ -232,12 +234,16 @@ object PaginationEngine {
             imgList: MutableList<ImgData>? = null,
             drawOffsets: List<Float>? = null,
         ) {
-            val extra = JustifySpacing.distribute(
-                residual = residualWidth,
-                kinds = JustifySpacing.classifyGaps(words),
-                cnCharWidth = config.cnCharWidth,
-                widths = textWidths,
-            )
+            val extra = if (config.classicTypesetting) {
+                JustifySpacing.distributeEvenly(residualWidth, words)
+            } else {
+                JustifySpacing.distribute(
+                    residual = residualWidth,
+                    kinds = JustifySpacing.classifyGaps(words),
+                    cnCharWidth = config.cnCharWidth,
+                    widths = textWidths,
+                )
+            }
             var x = startX
             for (index in words.indices) {
                 val x1 = x + textWidths[index] + (extra?.getOrNull(index) ?: 0f)
@@ -312,7 +318,17 @@ object PaginationEngine {
                     val startX = if (shouldCenter) (config.visibleWidth - line.desiredWidth) / 2 else 0f
                     // 标题不做两端对齐：clreq 6.2.1.3「单行对齐处理」—— 标题这类短文本取居中或
                     // 行首对齐，行内文字原则上密排，不把余量均排到字间（长标题自动折行时同理）。
-                    addCharsToLineNatural(textLine, line.words, startX, line.widths, null, line.drawOffsets)
+                    // 原版对左对齐长标题的非末行仍做两端对齐
+                    if (config.classicTypesetting && !shouldCenter && !line.isParagraphEnd) {
+                        addCharsToLineMiddle(
+                            textLine, line.words, line.desiredWidth, startX, line.widths,
+                            null, line.drawOffsets,
+                        )
+                    } else {
+                        addCharsToLineNatural(
+                            textLine, line.words, startX, line.widths, null, line.drawOffsets,
+                        )
+                    }
                     if (config.doublePage) textLine.isLeftLine = absStartX < config.viewWidth / 2
                     textLine.text = line.text
                     textLine.lineTop = config.paddingTop + durY
@@ -328,6 +344,10 @@ object PaginationEngine {
                 }
 
                 if (isLastTitleParagraph) {
+                    // 原版标题后先加段间距，再加标题下间距
+                    if (config.classicTypesetting) {
+                        durY += paragraph.textHeight * config.paragraphSpacing / 10f
+                    }
                     durY += config.titleBottomSpacing
                     stringBuilder.append("\n")
                     if (config.imageStyle?.uppercase() == Book.imgStyleSingle &&

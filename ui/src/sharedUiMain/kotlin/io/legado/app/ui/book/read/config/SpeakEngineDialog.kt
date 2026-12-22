@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.DropdownMenuItem
@@ -22,7 +23,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.legado.app.data.entities.HttpTTS
+import io.legado.app.help.tts.SystemTtsEngineInfo
 import io.legado.app.ui.compose.component.AppDialogScaffold
 import io.legado.app.ui.compose.component.AppDialogSizes
 import io.legado.app.ui.compose.component.AppRadioButton
@@ -64,7 +67,7 @@ import org.jetbrains.compose.resources.stringResource
  *
  * # 与原版的差异 (KMP 限制 + 2026-10-12 用户拍板)
  *
- * - 桌面端无系统 TTS 引擎列表, 仅保留"系统默认"占位行
+ * - 系统引擎列表 [systemEngines] 仅安卓端能列出, 其余端只有"系统默认"一行
  * - 原版底部"书籍/通用/取消"三个按钮不保留: 选中由调用方保存，成功后更新 [selectedEngineUrl]，
  *   关闭走标题栏返回/点遮罩
  * - 标题栏三点菜单 + 行级 登录/测试 为新增功能 (原版菜单只有导入导出族)
@@ -77,7 +80,8 @@ import org.jetbrains.compose.resources.stringResource
  *
  * @param engines HTTP TTS 引擎列表 (调用方负责从 appDb.httpTTSDao.flowAll() 加载)
  * @param selectedEngineUrl 当前选中引擎 id 字符串 (null=系统默认)，选中态以调用方保存后的值为准
- * @param onSelectEngine 用户点击引擎行回调 (参数为引擎 id 字符串, null=系统默认)
+ * @param systemEngines 已安装的系统朗读引擎, 排在"系统默认"之后
+ * @param onSelectEngine 用户点击引擎行回调 (参数为在线引擎 id 或系统引擎配置串, null=系统默认)
  * @param onEditEngines 新增(null)/编辑(非 null)指定 HttpTTS
  * @param onDeleteEngine 删除指定 HttpTTS (行内删除按钮)
  * @param onLogin 登录指定引擎 (行三点菜单, 该引擎无登录入口时菜单项不显示)
@@ -102,8 +106,10 @@ fun SpeakEngineDialog(
     onImportDefault: () -> Unit,
     onExport: () -> Unit,
     onDismiss: () -> Unit,
+    systemEngines: List<SystemTtsEngineInfo> = emptyList(),
 ) {
     val colors = AppTheme.colors
+    val selectedSystemEngine = SystemTtsEngineInfo.packageNameOf(selectedEngineUrl)
 
     AppDialogScaffold(
         onDismissRequest = onDismiss,
@@ -142,13 +148,21 @@ fun SpeakEngineDialog(
             wrapContentHeight = true,
         ) {
             // 系统默认行 (与原版 sysDefault item 对齐)
-            // 桌面端无系统 TTS 引擎列表, 仅保留"系统默认"占位行
             item(key = "sysDefault") {
                 EngineRow(
                     name = stringResource(Res.string.system_default),
-                    checked = selectedEngineUrl == null,
+                    checked = SystemTtsEngineInfo.isSystemDefault(selectedEngineUrl),
                     onTestSpeak = { onTestSpeak(null) },
                     onSelect = { onSelectEngine(null) },
+                )
+            }
+            // 已安装的系统引擎 (原版 viewModel.sysEngines), 行尾 SYS 与在线引擎区分
+            items(systemEngines, key = { "sys:${it.packageName}" }) { engine ->
+                EngineRow(
+                    name = engine.label,
+                    checked = engine.packageName == selectedSystemEngine,
+                    isSystemEngine = true,
+                    onSelect = { onSelectEngine(engine.toEngineConfig()) },
                 )
             }
             // HTTP TTS 引擎列表 (与原版 items(items.size, key = { items[it].id }) 对齐)
@@ -187,6 +201,7 @@ private fun EngineRow(
     onDelete: (() -> Unit)? = null,
     onLogin: (() -> Unit)? = null,
     onTestSpeak: (() -> Unit)? = null,
+    isSystemEngine: Boolean = false,
     onSelect: () -> Unit,
 ) {
     val colors = AppTheme.colors
@@ -205,6 +220,14 @@ private fun EngineRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        if (isSystemEngine) {
+            Text(
+                text = "SYS",
+                color = colors.accent,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 14.dp),
+            )
+        }
         if (onEdit != null) {
             IconButton(onClick = onEdit, modifier = Modifier.size(40.dp)) {
                 Icon(

@@ -11,12 +11,11 @@ import io.legado.app.help.MediaHelp
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.help.i18n.androidAppString
+import io.legado.app.help.tts.GaplessSpeechQueue
+import io.legado.app.help.tts.SystemTtsEngineInfo
 import io.legado.app.help.tts.TextToSpeechEngine
-import io.legado.app.lib.dialogs.SelectItem
 import io.legado.app.model.ReadAloud
-import io.legado.app.utils.GSON
 import io.legado.app.utils.LogUtils
-import io.legado.app.utils.fromJsonObject
 import io.legado.app.utils.servicePendingIntent
 import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.CancellationException
@@ -30,6 +29,13 @@ class TTSReadAloudService : BaseReadAloudService() {
 
     private var engine: TextToSpeechEngine? = null
     private var speakJob: Coroutine<*>? = null
+
+    /** 段间无缝: 念当前段时预排下一段。引擎的 stop / 重建必须同时 [GaplessSpeechQueue.clear]。 */
+    private val speechQueue = GaplessSpeechQueue(AppConst.APP_TAG) { text, utteranceId, flush ->
+        val engine = engine ?: return@GaplessSpeechQueue false
+        val result = if (flush) engine.speak(text, utteranceId) else engine.enqueue(text, utteranceId)
+        result != TextToSpeech.ERROR
+    }
 
     /** 引擎初始化代次: 写侧在 @Synchronized 的 initEngine/play 内, 读侧在 TTS 进度回调的 binder
      *  线程 (拦旧引擎的迟到回调), 故需要可见性。 */
@@ -62,11 +68,11 @@ class TTSReadAloudService : BaseReadAloudService() {
      */
     @Synchronized
     private fun initEngine() {
-        val engineName = GSON.fromJsonObject<SelectItem<String>>(ReadAloud.ttsEngine)
-            .getOrNull()?.value
+        val engineName = SystemTtsEngineInfo.packageNameOf(ReadAloud.ttsEngine)
         val generation = ++engineGeneration
         speakJob?.cancel()
         speakJob = null
+        speechQueue.clear()
         engine?.stop()
         engine?.shutdown()
         LogUtils.d(TAG, "initEngine name:$engineName")
@@ -92,8 +98,7 @@ class TTSReadAloudService : BaseReadAloudService() {
 
     @Synchronized
     override fun play() {
-        val configuredName = GSON.fromJsonObject<SelectItem<String>>(ReadAloud.ttsEngine)
-            .getOrNull()?.value
+        val configuredName = SystemTtsEngineInfo.packageNameOf(ReadAloud.ttsEngine)
         if (engine == null || configuredName != initializedEngineName) {
             initEngine()
             return
@@ -115,12 +120,15 @@ class TTSReadAloudService : BaseReadAloudService() {
         speakJob = execute {
             LogUtils.d(TAG, "朗读列表大小 ${readAloudController.playbackQueue.snapshot.contentList.size}")
             LogUtils.d(TAG, "朗读页数 ${textChapter?.pageSize}")
-            val utteranceId = AppConst.APP_TAG + currentPlaybackToken
-            val result = engine.speak(currentPlaybackText, utteranceId)
-            if (result == TextToSpeech.ERROR) {
-                // 失败先停旧播放并作废本轮；重新初始化完成后 controller 会重放当前段。
-                engine.stop()
-                initEngine()
+            val token = currentPlaybackToken
+            when (speechQueue.play(currentPlaybackText, token, upcomingParagraph())) {
+                GaplessSpeechQueue.PlayResult.SPEAKING -> Unit
+                GaplessSpeechQueue.PlayResult.ALREADY_FINISHED -> paragraphCompleted(token)
+                GaplessSpeechQueue.PlayResult.REJECTED -> {
+                    // 失败先停旧播放并作废本轮；重新初始化完成后 controller 会重放当前段。
+                    engine.stop()
+                    initEngine()
+                }
             }
         }.onError {
             AppLog.put("tts朗读出错\n${it.localizedMessage}", it, true)
@@ -128,7 +136,22 @@ class TTSReadAloudService : BaseReadAloudService() {
     }
 
     override fun playStop() {
+        speechQueue.clear()
         engine?.stop()
+    }
+
+    /** 当前段之后第一个可朗读段 (本章内); 没有则为 null。 */
+    private fun upcomingParagraph(): String? {
+        val playback = readAloudController.playbackQueue.snapshot
+        return playback.contentList.asSequence()
+            .drop(playback.nowSpeak + 1)
+            .firstOrNull { !it.matches(AppPattern.notReadAloudRegex) }
+    }
+
+    private fun paragraphCompleted(token: Long) {
+        lifecycleScope.launch(Dispatchers.Main) {
+            readAloudController.paragraphCompleted(token)
+        }
     }
 
     /**
@@ -150,7 +173,7 @@ class TTSReadAloudService : BaseReadAloudService() {
         private val TAG = "TTSUtteranceListener"
 
         override fun onStart(s: String) {
-            if (generation != engineGeneration || s != AppConst.APP_TAG + currentPlaybackToken) return
+            if (generation != engineGeneration || speechQueue.tokenOf(s) == null) return
             // 一次取快照: 段下标/段文本/已读位置必须同源 (本回调在 TTS binder 线程, 切章在调用方线程)
             val playback = readAloudController.playbackQueue.snapshot
             LogUtils.d(
@@ -159,20 +182,19 @@ class TTSReadAloudService : BaseReadAloudService() {
             )
             textChapter ?: return
             val paragraph = playback.currentParagraph() ?: return
-            if (paragraph.matches(AppPattern.notReadAloudRegex)) {
-                nextParagraph(s.removePrefix(AppConst.APP_TAG).toLongOrNull() ?: return)
-            }
+            if (paragraph.matches(AppPattern.notReadAloudRegex)) nextParagraph(s)
             // 进度发布与翻页联动由共享层订阅 speakPosition/paragraphIndex 驱动, 引擎回调不再自算位置
         }
 
         override fun onDone(s: String) {
-            if (generation != engineGeneration || s != AppConst.APP_TAG + currentPlaybackToken) return
+            if (generation != engineGeneration) return
             LogUtils.d(TAG, "onDone utteranceId:$s")
-            nextParagraph(s.removePrefix(AppConst.APP_TAG).toLongOrNull() ?: return)
+            nextParagraph(s)
         }
 
         override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
-            if (generation != engineGeneration || utteranceId != AppConst.APP_TAG + currentPlaybackToken) return
+            if (generation != engineGeneration) return
+            val token = speechQueue.tokenOf(utteranceId) ?: return
             super.onRangeStart(utteranceId, start, end, frame)
             val playback = readAloudController.playbackQueue.snapshot
             LogUtils.d(
@@ -182,36 +204,34 @@ class TTSReadAloudService : BaseReadAloudService() {
             )
             textChapter ?: return
             // 位置合成 (段起点+段内偏移) 只在共享层做一份; 旧轮次由令牌校验挡掉
-            readAloudController.reportEngineRangeStart(currentPlaybackToken, start)
+            readAloudController.reportEngineRangeStart(token, start)
         }
 
         override fun onError(utteranceId: String?, errorCode: Int) {
-            if (generation != engineGeneration || utteranceId != AppConst.APP_TAG + currentPlaybackToken) return
+            if (generation != engineGeneration) return
             LogUtils.d(
                 TAG,
                 "onError nowSpeak:${readAloudController.playbackQueue.snapshot.nowSpeak} pageIndex:${readBook?.durPageIndexValue} utteranceId:$utteranceId " +
                     "errorCode:$errorCode"
             )
-            nextParagraph(utteranceId.removePrefix(AppConst.APP_TAG).toLongOrNull() ?: return)
+            nextParagraph(utteranceId)
         }
 
         @Deprecated("Deprecated in Java")
         override fun onError(s: String) {
-            if (generation != engineGeneration || s != AppConst.APP_TAG + currentPlaybackToken) return
+            if (generation != engineGeneration) return
             LogUtils.d(
                 TAG,
                 "onError nowSpeak:${readAloudController.playbackQueue.snapshot.nowSpeak} pageIndex:${readBook?.durPageIndexValue} s:$s"
             )
-            nextParagraph(s.removePrefix(AppConst.APP_TAG).toLongOrNull() ?: return)
+            nextParagraph(s)
         }
 
         /**
-         * 跳过全标点段落,推进到下一段;若已到末尾则切下一章。
+         * 推进到下一段;若已到末尾则切下一章。预排段先记账, 等控制器认领时再推进。
          */
-        private fun nextParagraph(token: Long) {
-            lifecycleScope.launch(Dispatchers.Main) {
-                readAloudController.paragraphCompleted(token)
-            }
+        private fun nextParagraph(utteranceId: String?) {
+            speechQueue.finish(utteranceId)?.let(::paragraphCompleted)
         }
     }
 

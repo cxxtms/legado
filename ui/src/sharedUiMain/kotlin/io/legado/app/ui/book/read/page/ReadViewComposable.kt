@@ -63,6 +63,7 @@ import io.legado.app.utils.formatTimeOfDay
 import io.legado.app.utils.systemCurrentTimeMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
@@ -242,8 +243,17 @@ fun ReadViewComposable(
         if (selection.imageMenuShowing) {
             selection.cancel()
         }
-        // 选择被页切换中断后恢复自动翻页（激活选择时已暂停）
-        composeDelegate.autoPager?.resume()
+        // 选择被页切换中断后恢复自动翻页（激活选择时已暂停）；菜单还开着 (如拖进度条跳页) 时等收起再恢复
+        if (!menuVisible()) composeDelegate.autoPager?.resume()
+    }
+    // 菜单打开期间暂停自动翻页, 收起后继续 (对照原版 onMenuShow/onMenuHide → autoPager.pause/resume)
+    val latestMenuVisible by rememberUpdatedState(menuVisible)
+    LaunchedEffect(composeDelegate) {
+        snapshotFlow { latestMenuVisible() to composeDelegate.autoPager }
+            .distinctUntilChanged()
+            .collect { (visible, autoPager) ->
+                if (visible) autoPager?.pause() else autoPager?.resume()
+            }
     }
     // 平台侧文本操作菜单关闭/动作完成后取消选择（对照旧 TextActionMenu.onMenuActionFinally
     // → readView.cancelSelect()）；未激活时无操作

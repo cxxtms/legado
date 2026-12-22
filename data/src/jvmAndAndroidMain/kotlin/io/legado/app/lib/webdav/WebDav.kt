@@ -484,7 +484,8 @@ actual open class WebDav actual constructor(
             }
 
             if (response.message.isNotBlank() || body.isBlank()) {
-                throw WebDavException("${url}\n${response.code}:${response.message}")
+                val message = "${url}\n${response.code}:${response.message}"
+                throw if (response.code == 404) HttpNotFoundException(message) else WebDavException(message)
             }
             val document = Ksoup.parse(body)
             val exception = document.getElementsByTag("s:exception").firstOrNull()?.text()
@@ -494,7 +495,8 @@ actual open class WebDav actual constructor(
                     message ?: "$path doesn't exist. code:${response.code}"
                 )
             }
-            throw WebDavException(message ?: "未知错误 code:${response.code}")
+            val errorMessage = message ?: "未知错误 code:${response.code}"
+            throw if (response.code == 404) HttpNotFoundException(errorMessage) else WebDavException(errorMessage)
         }
     }
 

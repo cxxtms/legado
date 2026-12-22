@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.flowOn
 import okhttp3.Request
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration
 
 /**
  * 扩展安装包元信息。两端读取途径不同 (Android = PackageManager 查询; 桌面 = AXML 解析 +
@@ -73,7 +74,8 @@ fun safeExtensionFileNameSegment(raw: String): String =
  */
 suspend fun downloadExtensionApk(url: String, target: File, onProgress: suspend (Int) -> Unit) {
     val request = Request.Builder().url(url).build()
-    okHttpClient.newCall(request).execute().use { response ->
+    val client = okHttpClient.newBuilder().callTimeout(Duration.ZERO).build()
+    client.newCall(request).execute().use { response ->
         if (!response.isSuccessful) {
             throw NoStackTraceException("下载失败 HTTP ${response.code}: $url")
         }

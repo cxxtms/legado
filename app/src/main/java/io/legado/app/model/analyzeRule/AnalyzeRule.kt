@@ -5,7 +5,9 @@ import com.script.jsdispatch.JsApi
 import io.legado.app.data.entities.BaseSource
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookSource
+import io.legado.app.exception.NoStackTraceException
 import io.legado.app.model.webBook.BookInfoRefreshers
+import io.legado.app.model.webBook.WebBook
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
@@ -28,8 +30,8 @@ import kotlinx.coroutines.withTimeout
 class AnalyzeRule(
     ruleData: RuleDataInterface? = null,
     source: BaseSource? = null,
-    preUpdateJs: Boolean = false
-) : AnalyzeRuleCore(ruleData, source, preUpdateJs) {
+    private val isPreUpdateJs: Boolean = false
+) : AnalyzeRuleCore(ruleData, source, isPreUpdateJs) {
 
     /**
      * 更新tocUrl,有些书源目录url定期更新,可以在js调用更新
@@ -48,6 +50,22 @@ class AnalyzeRule(
         runBlocking(coroutineContext) {
             withTimeout(1800000) {
                 refresher.refreshBookInfo(bookSource, book, false)
+            }
+        }
+    }
+
+    /** 按书名和作者重新搜索本书并更新链接: 网站换了书籍地址时, 书源在"更新前 JS"里调用。 */
+    fun reGetBook() {
+        if (!isPreUpdateJs) throw NoStackTraceException("只能在 preUpdateJs 中调用")
+        val bookSource = getSource() as? BookSource
+        val book = ruleData as? Book
+        if (bookSource == null || book == null) return
+        runBlocking(coroutineContext) {
+            withTimeout(1800000) {
+                val found = WebBook.preciseSearchAwait(bookSource, book.name, book.author).getOrThrow()
+                book.bookUrl = found.bookUrl
+                found.variableMap.forEach { (key, value) -> book.putVariable(key, value) }
+                WebBook.getBookInfoAwait(bookSource, book, false)
             }
         }
     }

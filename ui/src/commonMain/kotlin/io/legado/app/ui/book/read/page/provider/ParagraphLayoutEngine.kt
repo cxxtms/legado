@@ -45,6 +45,7 @@ data class ParagraphCacheKey(
     val rubies: List<RubySpan> = emptyList(),
     val styles: List<StyleSpan> = emptyList(),
     val align: Int = 0,
+    val classicTypesetting: Boolean = false,
 )
 
 /** 半开簇区间 `[startWord, endWord)`。 */
@@ -310,6 +311,8 @@ object ParagraphLayoutEngine {
      * @param styles 行内样式区间（相对 [text] 的 UTF-16 下标）
      * @param measurers 样式度量器集合（注音取 scale=0.5）
      * @param align 段落对齐（0 无、1 居中、2 右对齐）
+     * @param classicTypesetting 按原版 `TextChapterLayout` 排版：标点保持全角宽、中西文之间不加间距、
+     *   断行只看平台断点，行末不扣字距
      * @return 包含该段各行切片与度量数据的 [ParagraphLineMetrics]
      */
     fun layoutParagraph(
@@ -335,6 +338,7 @@ object ParagraphLayoutEngine {
         styles: List<StyleSpan> = emptyList(),
         measurers: StyleMeasurers? = null,
         align: Int = 0,
+        classicTypesetting: Boolean = false,
     ): ParagraphLineMetrics {
         if (text.isEmpty()) {
             return ParagraphLineMetrics.EMPTY
@@ -365,6 +369,7 @@ object ParagraphLayoutEngine {
                 rubies = rubies,
                 styles = styles,
                 align = align,
+                classicTypesetting = classicTypesetting,
             )
         } else null
 
@@ -438,7 +443,8 @@ object ParagraphLayoutEngine {
 
         // 阶段 0：相邻标点挤压。必须在 breakLines 之前完成 —— clreq 6.1.1：挤压会影响换行位置，
         // 先挤进才能少退字；放到断行之后就只剩负字距硬塞（迁移前的错路）。
-        val cnWidth = cnCharWidth(measurer)
+        // 汉字基准宽为 0 时挤压、中西间距与行末裁半都不生效，即原版口径
+        val cnWidth = if (classicTypesetting) 0f else cnCharWidth(measurer)
         val squeezed = PunctuationTrimmer.trimAdjacent(words, split.widths, cnWidth)
         // clreq 6.3.3：汉字与西文字母 / 数字之间注入 1/4 汉字宽基础间距。同样改变行宽，
         // 故与挤压并列在断行之前定稿。
@@ -459,6 +465,7 @@ object ParagraphLayoutEngine {
             visibleWidth = visibleWidth,
             cnCharWidth = cnWidth,
             rubies = rubyLines,
+            classicTypesetting = classicTypesetting,
         )
 
         val useGeomIndent = indentCharWidth > 0f
@@ -526,7 +533,9 @@ object ParagraphLayoutEngine {
                 )
             }
 
-            val desiredWidth = adjustedWidths.fastSum() - trailingSpacingOf(measurer, adjustedWidths)
+            val trailingSpacing =
+                if (classicTypesetting) 0f else trailingSpacingOf(measurer, adjustedWidths)
+            val desiredWidth = adjustedWidths.fastSum() - trailingSpacing
             val isLastLine = lineIdx == lineRanges.lastIndex
             val lineText = lineWords.joinToString("")
             val lineRubies: List<LineRuby> = if (rubyLines.isEmpty()) emptyList() else {
@@ -692,6 +701,7 @@ object ParagraphLayoutEngine {
         visibleWidth: Int,
         cnCharWidth: Float = 0f,
         rubies: List<LineRuby> = emptyList(),
+        classicTypesetting: Boolean = false,
     ): List<IntRange> {
         val rawOpportunities = measurer.lineBreakOpportunities(text)
         val noBreak = if (rubies.isEmpty()) null else rubyNoBreak(rubies, words, widths, visibleWidth)
@@ -704,6 +714,7 @@ object ParagraphLayoutEngine {
             letterSpacingPx = measurer.letterSpacingPx,
             cnCharWidth = cnCharWidth,
             noBreak = noBreak,
+            platformBreaksOnly = classicTypesetting,
         )
         val result = ArrayList<IntRange>(breaker.lineCount)
         for (i in 0 until breaker.lineCount) {

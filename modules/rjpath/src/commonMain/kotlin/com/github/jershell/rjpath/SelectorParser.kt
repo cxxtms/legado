@@ -184,6 +184,9 @@ class SelectorParser(private val functionRegistry: FunctionRegistry = FunctionRe
                 token == "*" -> {
                     currentSelectorChain.addSelector(WildcardSelector)
                 }
+                token == "length()" -> {
+                    currentSelectorChain.addSelector(LengthSelector)
+                }
                 else -> {
                     currentSelectorChain.addSelector(PropertySelector(token))
                 }
@@ -264,6 +267,7 @@ class SelectorParser(private val functionRegistry: FunctionRegistry = FunctionRe
             val (operator, index) = operatorMatch
             val left = trimmed.substring(0, index).trim()
             val right = trimmed.substring(index + operator.length).trim()
+            if (operator == "=~") return RegexFilterExpression(parseValueExpression(left), regexLiteral(right))
             val leftExpr = parseValueExpression(left)
             val rightExpr = parseValueExpression(right)
             return when (operator) {
@@ -276,11 +280,17 @@ class SelectorParser(private val functionRegistry: FunctionRegistry = FunctionRe
                 else -> throw IllegalArgumentException("Unknown comparison operator: $operator")
             }
         }
-        if (trimmed.startsWith("@.")) {
+        if (trimmed.startsWith("@.") && isPlainName(trimmed.substring(2))) {
              return PropertyFilterExpression(trimmed.substring(2))
+        }
+        if (trimmed.startsWith("!")) {
+            return LogicalExpression.Not(parseComparisonExpression(trimmed.substring(1)))
         }
         if (trimmed == "@") {
             return TrueFilterExpression 
+        }
+        if (trimmed.startsWith("@")) {
+            return PathFilterExpression(parse("$" + trimmed.substring(1)))
         }
         if (trimmed.contains("(") && trimmed.endsWith(")")) {
             val functionName = trimmed.substring(0, trimmed.indexOf("("))
@@ -301,11 +311,14 @@ class SelectorParser(private val functionRegistry: FunctionRegistry = FunctionRe
 
     fun parseValueExpression(expression: String): ValueExpression {
         val trimmed = expression.trim()
-        if (trimmed.startsWith("@.")) {
+        if (trimmed.startsWith("@.") && isPlainName(trimmed.substring(2))) {
             return PropertyValueExpression(trimmed.substring(2))
         }
         if (trimmed == "@") {
             return NodeValueExpression()
+        }
+        if (trimmed.startsWith("@")) {
+            return PathValueExpression(parse("$" + trimmed.substring(1)))
         }
         if (trimmed.contains("(") && trimmed.endsWith(")")) {
             val functionName = trimmed.substring(0, trimmed.indexOf("("))
@@ -334,6 +347,18 @@ class SelectorParser(private val functionRegistry: FunctionRegistry = FunctionRe
         
         // In all other cases, leave as is
         return LiteralValueExpression(JsonPrimitive(trimmed))
+    }
+
+    /** `@.name` 这样的单层取值; 含 `.` `[` `(` 的是完整子路径, 如 `@.info.id`、`@['name']`、`@.tags.length()`。 */
+    private fun isPlainName(name: String): Boolean = name.none { it == '.' || it == '[' || it == '(' }
+
+    /** `/模式/标志` 转成正则文本; 没有斜杠时按引号字面量或原文处理。 */
+    private fun regexLiteral(literal: String): String {
+        val close = literal.lastIndexOf('/')
+        if (!literal.startsWith("/") || close == 0) return quotedLiteralOrNull(literal) ?: literal
+        val flags = literal.substring(close + 1).filter { it in "imsux" }
+        val pattern = literal.substring(1, close)
+        return if (flags.isEmpty()) pattern else "(?$flags)$pattern"
     }
 
     private fun splitByTopLevelOperator(expression: String, operator: String): List<String> {
@@ -391,7 +416,7 @@ class SelectorParser(private val functionRegistry: FunctionRegistry = FunctionRe
     }
 
     public fun findTopLevelComparisonOperator(expression: String): Pair<String, Int>? {
-        val operators = listOf("==", "!=", "<=", ">=", "<", ">")
+        val operators = listOf("==", "=~", "!=", "<=", ">=", "<", ">")
         var inQuotes = false
         var inSingleQuotes = false
         var inBrackets = 0

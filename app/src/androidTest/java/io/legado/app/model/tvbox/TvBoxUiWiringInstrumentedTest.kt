@@ -157,7 +157,9 @@ class TvBoxUiWiringInstrumentedTest {
         TvBoxSiteKind.JAR -> 0
         TvBoxSiteKind.CMS -> 1
         TvBoxSiteKind.JS -> 2
-        TvBoxSiteKind.OTHER -> 3
+        TvBoxSiteKind.NODE -> 3
+        TvBoxSiteKind.PYTHON -> 4
+        TvBoxSiteKind.OTHER -> 5
     }
 
     private suspend fun searchOrMessage(row: BookSource): SearchOutcome =

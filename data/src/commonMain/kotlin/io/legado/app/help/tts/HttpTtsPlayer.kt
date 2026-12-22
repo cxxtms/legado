@@ -180,6 +180,31 @@ interface HttpTtsDownloadCallback {
     fun onPauseReadAloud()
 }
 
+/** 要提前下载的一段。缓存文件名含章节标题, 必须是该段所属章节的标题, 否则轮到它播放时找不到缓存。 */
+data class HttpTtsPreDownload(val chapterTitle: String?, val content: String)
+
+/**
+ * 当前段之后要提前下载的段落: 先是本章余下的段, 不足 [limit] 时接下一章开头。
+ *
+ * 控制器每次只下发一段, 不提前下载本章余下的段会让段间空出一次下载的时间。
+ */
+fun upcomingPreDownloads(
+    playback: ReadAloudQueue.Snapshot,
+    chapterTitle: String?,
+    nextChapterTitle: String?,
+    nextChapterParagraphs: Sequence<String>,
+    limit: Int = 10,
+): List<HttpTtsPreDownload> {
+    val inChapter = playback.contentList.asSequence()
+        .drop(playback.nowSpeak + 1)
+        .map { HttpTtsPreDownload(chapterTitle, it) }
+    val inNextChapter = nextChapterParagraphs.map { HttpTtsPreDownload(nextChapterTitle, it) }
+    return (inChapter + inNextChapter)
+        .filterNot { it.content.matches(AppPattern.notReadAloudRegex) }
+        .take(limit)
+        .toList()
+}
+
 /**
  * HttpTTS 下载调度核心（KMP 版）。
  *
@@ -350,7 +375,7 @@ class HttpTtsDownloadScheduler(
      * @param ttsUrl TTS 源 URL（用于文件名 hash）
      * @param callback 播放器桥接回调
      * @param coroutineContext 当前协程上下文
-     * @param preDownloadContents 下一章预下载段落序列,null 跳过预下载
+     * @param preDownloads 当前段之后要提前下载的段落
      */
     suspend fun downloadAndPlayAudios(
         httpTts: HttpTTS,
@@ -361,7 +386,7 @@ class HttpTtsDownloadScheduler(
         ttsUrl: String?,
         callback: HttpTtsDownloadCallback,
         coroutineContext: CoroutineContext,
-        preDownloadContents: Sequence<String>? = null,
+        preDownloads: List<HttpTtsPreDownload> = emptyList(),
     ) {
         callback.onClearMediaItems()
         contentList.forEachIndexed { index, content ->
@@ -394,32 +419,29 @@ class HttpTtsDownloadScheduler(
             }
             callback.onSpeakFileReady(fileName, getSpeakFilePath(fileName))
         }
-        preDownloadContents?.let { preDownloadAudios(httpTts, it, chapterTitle, ttsUrl, coroutineContext) }
+        preDownloadAudios(httpTts, preDownloads, ttsUrl, coroutineContext)
     }
 
     /**
      * 预下载下一段音频到缓存（不阻塞播放）。
      *
-     * 对标 app 端原 `preDownloadAudios`: 取前 10 段,逐段下载到缓存文件。
-     * 调用方负责提供下一章的段落序列（原 app 端从 ReadBook.nextTextChapter 获取）。
+     * 对标 app 端原 `preDownloadAudios`: 逐段下载到缓存文件。
      *
      * @param httpTts TTS 源配置
-     * @param contents 下一章段落序列（取前 10 段）
-     * @param chapterTitle 章节标题（与 downloadAndPlayAudios 一致,用当前章节标题）
+     * @param items 要提前下载的段落, 各自带所属章节标题
      * @param ttsUrl TTS 源 URL
      * @param coroutineContext 当前协程上下文
      */
     suspend fun preDownloadAudios(
         httpTts: HttpTTS,
-        contents: Sequence<String>,
-        chapterTitle: String?,
+        items: List<HttpTtsPreDownload>,
         ttsUrl: String?,
         coroutineContext: CoroutineContext,
     ) {
-        contents.take(10).forEach { content ->
+        items.forEach { item ->
             coroutineContext.ensureActive()
-            val fileName = md5SpeakFileName(content, chapterTitle, ttsUrl)
-            val speakText = content.replace(AppPattern.notReadAloudRegex, "")
+            val fileName = md5SpeakFileName(item.content, item.chapterTitle, ttsUrl)
+            val speakText = item.content.replace(AppPattern.notReadAloudRegex, "")
             if (speakText.isEmpty()) {
                 createSilentSound(fileName)
             } else if (!hasSpeakFile(fileName)) {

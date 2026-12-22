@@ -13,9 +13,6 @@ import okio.IOException
 /** 单次求解窗上限 (无外层总截止的客户端, CF 求解阶段也最多 15 秒)。 */
 const val CHALLENGE_TIMEOUT_MS = 15_000L
 
-/** CF 挂链客户端整次请求超时 = 已批一次操作 15 秒上限。 */
-const val CHALLENGE_CALL_TIMEOUT_MS = CHALLENGE_TIMEOUT_MS
-
 const val COOKIE_CLEARANCE = "cf_clearance"
 
 private val SERVER_CHECK = arrayOf("cloudflare-nginx", "cloudflare")

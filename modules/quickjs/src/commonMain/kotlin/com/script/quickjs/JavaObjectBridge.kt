@@ -1,6 +1,7 @@
 package com.script.quickjs
 
 import com.script.jsdispatch.JsDispatchRegistry
+import com.script.jsdispatch.JsNumbers
 import com.script.quickjs.JavaObjectBridge.METHOD_MARKER
 import com.script.quickjs.JavaObjectBridge.NO_RESULT
 import com.script.quickjs.JavaObjectBridge.NULL_FIELD_MARKER
@@ -1905,7 +1906,12 @@ object JavaObjectBridge {
         if (matched.isNotEmpty()) {
             // 找参数类型全兼容的重载
             val compatible = matched.filter { isArgsCompatible(it.parameterTypes, args) }
-            if (compatible.isEmpty()) return matched.first()
+            if (compatible.isEmpty()) {
+                // 个数恰好相等但类型对不上: 可能是逐个传的可变参数, 如 String.format("%02d", 3)
+                return candidates.firstOrNull {
+                    it.isVarArgs && args.size >= it.parameterCount - 1 && isVarArgsCompatible(it, args)
+                } ?: matched.first()
+            }
             if (compatible.size == 1) return compatible.first()
             // 多个兼容重载时,按参数类型具体程度选择最优(模拟 rhino 的 NativeJavaMethod 行为)
             // 背景: JS Number 经 quickjs-kt 传入是 Double,String.valueOf(Object) 会抢先返回 "123.0"
@@ -2008,14 +2014,14 @@ object JavaObjectBridge {
     private fun isPrimitiveWrapperOf(primitiveType: Class<*>, wrapperType: Class<*>): Boolean {
         if (!primitiveType.isPrimitive) return false
         return when (primitiveType) {
-            Int::class.javaPrimitiveType -> wrapperType == Int::class.java
-            Long::class.javaPrimitiveType -> wrapperType == Long::class.java
-            Boolean::class.javaPrimitiveType -> wrapperType == Boolean::class.java
-            Double::class.javaPrimitiveType -> wrapperType == Double::class.java
-            Float::class.javaPrimitiveType -> wrapperType == Float::class.java
-            Short::class.javaPrimitiveType -> wrapperType == Short::class.java
-            Byte::class.javaPrimitiveType -> wrapperType == Byte::class.java
-            Char::class.javaPrimitiveType -> wrapperType == Char::class.java
+            Int::class.javaPrimitiveType -> wrapperType == Int::class.javaObjectType
+            Long::class.javaPrimitiveType -> wrapperType == Long::class.javaObjectType
+            Boolean::class.javaPrimitiveType -> wrapperType == Boolean::class.javaObjectType
+            Double::class.javaPrimitiveType -> wrapperType == Double::class.javaObjectType
+            Float::class.javaPrimitiveType -> wrapperType == Float::class.javaObjectType
+            Short::class.javaPrimitiveType -> wrapperType == Short::class.javaObjectType
+            Byte::class.javaPrimitiveType -> wrapperType == Byte::class.javaObjectType
+            Char::class.javaPrimitiveType -> wrapperType == Char::class.javaObjectType
             else -> false
         }
     }
@@ -2250,14 +2256,14 @@ object JavaObjectBridge {
             }
         }
         val wrapper = when (paramType) {
-            Int::class.javaPrimitiveType -> Int::class.java
-            Long::class.javaPrimitiveType -> Long::class.java
-            Boolean::class.javaPrimitiveType -> Boolean::class.java
-            Double::class.javaPrimitiveType -> Double::class.java
-            Float::class.javaPrimitiveType -> Float::class.java
-            Short::class.javaPrimitiveType -> Short::class.java
-            Byte::class.javaPrimitiveType -> Byte::class.java
-            Char::class.javaPrimitiveType -> Char::class.java
+            Int::class.javaPrimitiveType -> Int::class.javaObjectType
+            Long::class.javaPrimitiveType -> Long::class.javaObjectType
+            Boolean::class.javaPrimitiveType -> Boolean::class.javaObjectType
+            Double::class.javaPrimitiveType -> Double::class.javaObjectType
+            Float::class.javaPrimitiveType -> Float::class.javaObjectType
+            Short::class.javaPrimitiveType -> Short::class.javaObjectType
+            Byte::class.javaPrimitiveType -> Byte::class.javaObjectType
+            Char::class.javaPrimitiveType -> Char::class.javaObjectType
             else -> return false
         }
         return wrapper.isAssignableFrom(argType)
@@ -2320,9 +2326,11 @@ object JavaObjectBridge {
         args: Array<Any?>,
         isVarArgs: Boolean = false
     ): Array<Any?> {
-        // varargs 处理: 方法/构造器是 varargs 且 args 数量不等于 paramTypes 数量
-        // (args.size == paramTypes.size 时,整个数组作为单个参数,走普通路径)
-        if (isVarArgs && args.size >= paramTypes.size - 1 && args.size != paramTypes.size) {
+        // varargs 处理: args 数量不等于 paramTypes 数量, 或数量相等但最后一个不是数组 (逐个传的单个参数)。
+        // 最后一个是 null/数组/List 时整个作为数组参数, 走普通路径 (对齐 rhino NativeJavaMethod.call)
+        val lastArg = args.lastOrNull()
+        val lastIsArray = lastArg == null || lastArg is List<*> || lastArg.javaClass.isArray
+        if (isVarArgs && args.size >= paramTypes.size - 1 && (args.size != paramTypes.size || !lastIsArray)) {
             val fixedCount = paramTypes.size - 1
             val result = arrayOfNulls<Any>(paramTypes.size)
             // 固定参数
@@ -2390,22 +2398,16 @@ object JavaObjectBridge {
         if (Map::class.java.isAssignableFrom(targetType) && value is String) {
             jsonStringToMap(value)?.let { return it }
         }
-        // 包装类 -> 基本类型
+        // 数值 -> 基本类型 / 包装类 (Kotlin 的 Int::class.java 是 int, 包装类要用 javaObjectType)
         return when (targetType) {
-            Int::class.javaPrimitiveType -> (value as Number).toInt()
-            Long::class.javaPrimitiveType -> (value as Number).toLong()
-            Short::class.javaPrimitiveType -> (value as Number).toShort()
-            Byte::class.javaPrimitiveType -> (value as Number).toByte()
-            Float::class.javaPrimitiveType -> (value as Number).toFloat()
-            Double::class.javaPrimitiveType -> (value as Number).toDouble()
+            Int::class.javaPrimitiveType, Int::class.javaObjectType -> JsNumbers.toNumber(value).toInt()
+            Long::class.javaPrimitiveType, Long::class.javaObjectType -> JsNumbers.toNumber(value).toLong()
+            Short::class.javaPrimitiveType, Short::class.javaObjectType -> JsNumbers.toNumber(value).toShort()
+            Byte::class.javaPrimitiveType, Byte::class.javaObjectType -> JsNumbers.toNumber(value).toByte()
+            Float::class.javaPrimitiveType, Float::class.javaObjectType -> JsNumbers.toNumber(value).toFloat()
+            Double::class.javaPrimitiveType, Double::class.javaObjectType -> JsNumbers.toNumber(value).toDouble()
             Boolean::class.javaPrimitiveType -> value as Boolean
             Char::class.javaPrimitiveType -> value.toString().firstOrNull() ?: ' '
-            Int::class.java -> (value as Number).toInt()
-            Long::class.java -> (value as Number).toLong()
-            Short::class.java -> (value as Number).toShort()
-            Byte::class.java -> (value as Number).toByte()
-            Float::class.java -> (value as Number).toFloat()
-            Double::class.java -> (value as Number).toDouble()
             String::class.java -> value.toString()
             // List/Array -> Java Array (如 ajaxAll(Array<String>) 接收 JS 数组)
             else -> coerceToArray(value, targetType)

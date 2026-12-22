@@ -53,11 +53,8 @@ class XPathEvaluatorPredicateTest {
     }
 
     @Test
-    fun `谓词为裸名字 不支持 按规则层口径抛错`() {
-        // segment "div[a]": predicate="a" 不属于任何已实现形式
-        // 旧行为: 落到末尾 `return true` → 不过滤 → 把 d1/d2/d3 全量吐出去（静默多选）
-        // 现行为: 跟 `RuleAnalyzer.splitRule` 对 `[…后未平衡` 一样直接抛错, 不把坏规则伪装成"没数据"
-        assertFailsWith<NoStackTraceException> { ids("//div[a]") }
+    fun `谓词为子元素名 选中含该子元素的`() {
+        assertEquals(listOf("d2"), ids("//div[a]"))
     }
 
     @Test
@@ -70,38 +67,35 @@ class XPathEvaluatorPredicateTest {
     // ─────────────────── 多谓词 / 嵌套谓词(疑似缺陷, 待重构修正) ───────────────────
 
     @Test
-    fun `两个不支持谓词求交前就抛错`() {
-        // segment "div[a][b]": 计数式切分后拿到两个谓词 "a"/"b", 均不支持
-        // （旧行为: 两个谓词都被 `return true` 放过 → 全量返回）
-        assertFailsWith<NoStackTraceException> { ids("//div[a][b]") }
+    fun `两个子元素谓词求交`() {
+        assertEquals(listOf("d2"), ids("//div[a][b]"))
+        assertTrue(ids("//div[a][i]").isEmpty())
     }
 
     @Test
-    fun `嵌套非属性谓词不支持 抛错`() {
-        // segment "div[a[b=1]]": 计数式取到外层配对收尾 → 谓词 = "a[b=1]", 整串不等于任何已实现形式
-        assertFailsWith<NoStackTraceException> { ids("//div[a[b=1]]") }
+    fun `嵌套谓词作用于子元素`() {
+        assertTrue(ids("//div[a[b=1]]").isEmpty())
+        assertEquals(listOf("d2"), ids("//div[a[text()='A']]"))
     }
 
     @Test
     fun `嵌套属性谓词不再降级为自身属性匹配`() {
         // segment "div[a[@id='d3']]": 谓词 = "a[@id='d3']"
         // 旧行为: 非锚定正则在串内 find 到 @id='d3' → 变成“div 自身 id=d3”→ 误选 d3
-        // 现行为: 谓词形式整串匹配不成立 → 不支持 → 抛错（不把错语义伪装成正常工作）
-        assertFailsWith<NoStackTraceException> { ids("//div[a[@id='d3']]") }
+        // 应为: 含有 id=d3 的子元素 a 的 div → 没有
+        assertTrue(ids("//div[a[@id='d3']]").isEmpty())
     }
 
     @Test
-    fun `残缺左方括号 tag 里带上方括号 匹配不到任何元素`() {
-        // segment "div[": 无配对 `]` → parsePredicates 原样返回 segment to emptyList()
-        // → PathPart.TagWithPredicate(tag="div[", predicates=[]) → getElementsByTag("div[") 空
-        assertTrue(ids("//div[").isEmpty())
+    fun `残缺左方括号按坏语法抛错`() {
+        assertFailsWith<NoStackTraceException> { ids("//div[") }
     }
 
     @Test
     fun `残缺形态不影响其它段续扫`() {
         // "//div[" 段空结果, "//div[@id='d1']" 独立求值
         assertEquals(listOf("d1"), ids("//div[@id='d1']"))
-        assertEquals(listOf<String>(), ids("//span["))
+        assertFailsWith<NoStackTraceException> { ids("//span[") }
     }
 
     @Test
@@ -127,7 +121,7 @@ class XPathEvaluatorPredicateTest {
     @Test
     fun `selectXpath 扩展入口与 companion 入口结果一致`() {
         // Element.selectXpath → XPathEvaluator.evaluateElements, 走同一谓词切分
-        assertFailsWith<NoStackTraceException> { doc.selectXpath("//div[a]") } //不支持谓词: 两个入口同样报错, 不静默多选
+        assertFailsWith<NoStackTraceException> { doc.selectXpath("//div[a") } //坏语法: 两个入口同样报错, 不静默多选
         assertEquals(listOf("d2"), doc.body().selectXpath("./div[@id='d2']").map { it.attr("id") })
     }
 
@@ -136,13 +130,12 @@ class XPathEvaluatorPredicateTest {
         // AnalyzeByXPath(html).getElements("//div[a]") → RuleAnalyzer.splitRule("&&","||","%%")
         // 该串无分隔符 → rules.size == 1 → baseElement.selectXpath(rule, Node::class)
         val nodes = runCatching {
-            AnalyzeByXPath(html).getElements("//div[a]")
+            AnalyzeByXPath(html).getElements("//div[a='A']")
                 ?.filterIsInstance<Element>()
                 .orEmpty()
                 .map { it.attr("id") }
         }
-        //书源真实入口: 坏谓词要么报错, 要么被上层吃掉, 但不得静默变成“全量返回”
-        assertTrue(nodes.isFailure || nodes.getOrThrow().isEmpty())
+        assertEquals(listOf("d2"), nodes.getOrThrow())
     }
 
     // ─────────────────── 序号口径与引号边界（XPath 1.0 应然行为） ───────────────────
@@ -210,9 +203,9 @@ class XPathEvaluatorPredicateTest {
     }
 
     @Test
-    fun `不支持的 text 类谓词不静默多选`() {
-        assertFailsWith<NoStackTraceException> { idsOf(deepHtml, "//p[text()='P1']") }
-        assertFailsWith<NoStackTraceException> { idsOf(deepHtml, "//div[contains(text(),'x')]") }
+    fun `text 类谓词按文字筛选`() {
+        assertEquals(listOf("p1"), idsOf(deepHtml, "//p[text()='P1']"))
+        assertTrue(idsOf(deepHtml, "//div[contains(text(),'x')]").isEmpty())
     }
 
     // ─────────────────── 比较符 / and-or / not / starts-with（本轮补齐的合法形态） ───────────────────
@@ -259,9 +252,9 @@ class XPathEvaluatorPredicateTest {
 
     @Test
     fun `未支持形态与坏语法仍抛错`() {
-        // 节点测试/轴/未实现函数: 都是合法 XPath 1.0, 只是本件子集没做 → 抛错而不是静默多选
-        assertFailsWith<NoStackTraceException> { idsOf(deepHtml, "//div[*]") }
-        assertFailsWith<NoStackTraceException> { idsOf(deepHtml, "//div[string-length(@id)>1]") }
+        assertEquals(listOf("b1", "b2"), idsOf(deepHtml, "//div[*]"))
+        assertEquals(listOf("b1", "n1", "b2"), idsOf(deepHtml, "//div[string-length(@id)>1]"))
+        assertFailsWith<NoStackTraceException> { idsOf(deepHtml, "//div[no-such-function(@id)]") }
         assertFailsWith<NoStackTraceException> { idsOf(deepHtml, "//div[@id='b1' extra]") }
         assertFailsWith<NoStackTraceException> { idsOf(deepHtml, "//div[not(@id='b1']") }
     }

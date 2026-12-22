@@ -236,6 +236,24 @@ object JustifySpacing {
     }
 
     /**
+     * 原版 `TextChapterLayout.addCharsToLineMiddle` 的余量分配：行内空格多于一个时均摊到各空格
+     * （行尾空格计数但不拉伸），否则均摊到每个字间。[residual] 为负时同样均摊，即收紧字间。
+     *
+     * @return 逐间隙增量（长度 `words.size - 1`）；没有间隙时返回 null
+     */
+    fun distributeEvenly(residual: Float, words: List<String>): FloatArray? {
+        val gapCount = words.size - 1
+        if (gapCount < 1) return null
+        val spaceCount = words.count { it == " " }
+        if (spaceCount > 1) {
+            val each = residual / spaceCount
+            return FloatArray(gapCount) { if (words[it] == " ") each else 0f }
+        }
+        val each = residual / gapCount
+        return FloatArray(gapCount) { each }
+    }
+
+    /**
      * 把 [remaining] 摊给类别为 [kind] 的间隙，每处不超过 [caps]，返回实际用掉的量。
      * 逐轮均分：碰上限的先取满并退出本轮池子，剩下的继续均分。
      */

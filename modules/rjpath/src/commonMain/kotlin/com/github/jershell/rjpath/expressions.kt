@@ -215,6 +215,8 @@ sealed class ComparisonExpression : FilterExpression {
     data class LessThan(override val left: ValueExpression, override val right: ValueExpression) : ComparisonExpression() {
         override fun evaluate(node: Node): Boolean {
             val (l, r) = evaluateOperands(node)
+            // 没有该字段或值为 null 时不参与大小比较
+            if (l is JsonNull || r is JsonNull) return false
             // If both operands are JsonPrimitive
 
             if (l is JsonPrimitive && r is JsonPrimitive) {
@@ -245,6 +247,8 @@ sealed class ComparisonExpression : FilterExpression {
     data class GreaterThan(override val left: ValueExpression, override val right: ValueExpression) : ComparisonExpression() {
         override fun evaluate(node: Node): Boolean {
             val (l, r) = evaluateOperands(node)
+            // 没有该字段或值为 null 时不参与大小比较
+            if (l is JsonNull || r is JsonNull) return false
 
             // If both operands are JsonPrimitive
             if (l is JsonPrimitive && r is JsonPrimitive) {
@@ -472,17 +476,29 @@ class FunctionFilterExpression(private val function: FunctionExtension, private 
  * Expression for filtering by property value
  */
 class PropertyFilterExpression(private val propertyName: String) : FilterExpression {
-    private val valueExpression = PropertyValueExpression(propertyName)
-    
+    /** `[?(@.name)]` 判断字段是否存在, 与值的真假无关。 */
+    override fun evaluate(node: Node): Boolean = (node.value as? JsonObject)?.containsKey(propertyName) == true
+}
+
+/** 以当前元素为根的子路径取值; 取不到为 null。 */
+internal class PathValueExpression(private val selector: Selector) : ValueExpression {
+    override fun evaluate(node: Node): JsonElement =
+        selector.select(Node(node.value, Location.Root)).firstOrNull()?.value ?: JsonNull
+}
+
+/** 子路径是否存在。 */
+internal class PathFilterExpression(private val selector: Selector) : FilterExpression {
+    override fun evaluate(node: Node): Boolean =
+        selector.select(Node(node.value, Location.Root)).isNotEmpty()
+}
+
+/** `=~`: 整个值匹配正则。 */
+internal class RegexFilterExpression(
+    private val value: ValueExpression,
+    private val pattern: String,
+) : FilterExpression {
     override fun evaluate(node: Node): Boolean {
-        val value = valueExpression.evaluate(node)
-        return when {
-            value is JsonPrimitive && value.isString -> value.content.isNotEmpty()
-            value is JsonPrimitive && value.booleanOrNull != null -> value.booleanOrNull!!
-            value is JsonPrimitive -> value.content.toDoubleOrNull()?.let { it != 0.0 } ?: false
-            value is JsonArray -> value.isNotEmpty()
-            value is JsonObject -> value.isNotEmpty()
-            else -> false
-        }
+        val text = value.evaluate(node) as? JsonPrimitive ?: return false
+        return text !is JsonNull && RegexMatchers.get().matchesEntire(text.content, pattern)
     }
-} 
+}

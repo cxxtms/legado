@@ -35,6 +35,13 @@ class KsJsonAnyMapTest {
     }
 
     @Test
+    fun `19 位整数 id 不丢末几位`() {
+        val map = decodeAnyMapOrNull("""{"bookId":7143038691944959011,"max":9223372036854775807}""")!!
+        assertEquals(7143038691944959011L, map["bookId"])
+        assertEquals(Long.MAX_VALUE, map["max"])
+    }
+
+    @Test
     fun `全类型往返保持类型语义`() {
         val original = linkedMapOf<String, Any?>(
             "nullVal" to null,

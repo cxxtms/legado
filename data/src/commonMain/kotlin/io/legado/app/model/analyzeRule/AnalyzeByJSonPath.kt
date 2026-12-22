@@ -2,6 +2,8 @@ package io.legado.app.model.analyzeRule
 
 import com.github.jershell.rjpath.RJPath
 import io.legado.app.help.coroutine.printStackTraceOnDebug
+import io.legado.app.utils.parseToJsonElementLenient
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -20,11 +22,22 @@ class AnalyzeByJSonPath(json: Any) {
         fun parse(json: Any): JsonElement {
             return when (json) {
                 is JsonElement -> json
-                is String -> jsonParser.parseToJsonElement(json)
+                is String -> parseText(json)
                 // JS 引擎返回的普通 Map/List 回流(@js→$. 链)时重建。
                 // JsonPath 自己的结果保持 JsonElement, 不在此处提前解包。
                 is Map<*, *>, is List<*> -> anyToElement(json)
                 else -> jsonParser.parseToJsonElement(json.toString())
+            }
+        }
+
+        /** 先按标准解析; 接口常见的尾逗号、单引号、无引号键名再走宽松解析。HTML 错误页仍按出错处理。 */
+        private fun parseText(text: String): JsonElement {
+            val body = text.removePrefix("\uFEFF")
+            return try {
+                jsonParser.parseToJsonElement(body)
+            } catch (e: SerializationException) {
+                if (body.trimStart().firstOrNull().let { it != '{' && it != '[' }) throw e
+                parseToJsonElementLenient(body)
             }
         }
 

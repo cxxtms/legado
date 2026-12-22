@@ -1,26 +1,24 @@
 package io.legado.app.model.analyzeRule
 
 import com.fleeksoft.ksoup.Ksoup
-import com.fleeksoft.ksoup.nodes.Document
 import com.fleeksoft.ksoup.nodes.Element
 import com.fleeksoft.ksoup.nodes.Node
-import com.fleeksoft.ksoup.nodes.TextNode
 import com.fleeksoft.ksoup.parser.Parser
 import com.fleeksoft.ksoup.select.Elements
-import org.jsoup.select.selectXpath
+import io.legado.app.constant.AppLog
+import org.jsoup.select.XPathEvaluator
 
 // 书源 XPath 规则解析。@Keep 移除：commonMain 无 androidx.annotation，
 // 反射保活改由 shared consumer-rules.pro -keep 登记（照 QueryTTF 先例）。
 class AnalyzeByXPath(doc: Any) {
-    private var baseElement: Element = parse(doc)
+    private val roots: List<Element> = parse(doc)
 
-    private fun parse(doc: Any): Element {
+    private fun parse(doc: Any): List<Element> {
         return when (doc) {
-            is Document -> doc
-            is Element -> doc
-            is Elements -> doc.first() ?: Ksoup.parse("")
-            is Node -> Ksoup.parse(doc.toString())
-            else -> strToElement(doc.toString())
+            is Element -> listOf(doc)
+            is Elements -> doc
+            is Node -> listOf(Ksoup.parse(doc.toString()))
+            else -> listOf(strToElement(doc.toString()))
         }
     }
 
@@ -43,21 +41,18 @@ class AnalyzeByXPath(doc: Any) {
         return Ksoup.parse(html1)
     }
 
-    private fun getResult(xPath: String): List<Node>? {
-        return try {
-            if (xPath.contains("/@")) {
-                val parts = xPath.split("/@", limit = 2)
-                val elementPath = parts[0].ifEmpty { "." }
-                val attrName = parts[1]
-                val elements = baseElement.selectXpath(elementPath, Element::class)
-                elements.map { TextNode(it.attr(attrName)) }
-            } else {
-                baseElement.selectXpath(xPath, Node::class)
-            }
-        } catch (_: Exception) {
-            null
-        }
+    private fun <T> evaluate(xPath: String, block: () -> List<T>): List<T>? = try {
+        block()
+    } catch (e: Exception) {
+        AppLog.putDebug("XPath 规则出错: $xPath\n${e.message}", e)
+        null
     }
+
+    private fun getNodes(xPath: String): List<Node>? =
+        evaluate(xPath) { XPathEvaluator.evaluateNodes(xPath, roots) }
+
+    private fun getStrings(xPath: String): List<String>? =
+        evaluate(xPath) { XPathEvaluator.evaluateStrings(xPath, roots) }
 
     // internal→public: 消费者 AnalyzeRule 仍在 app 模块，跨模块 internal 不可见
     fun getElements(xPath: String): List<Node>? {
@@ -68,7 +63,7 @@ class AnalyzeByXPath(doc: Any) {
         val rules = ruleAnalyzes.splitRule("&&", "||", "%%")
 
         if (rules.size == 1) {
-            return getResult(rules[0])
+            return getNodes(rules[0])
         } else {
             val results = ArrayList<List<Node>>()
             for (rl in rules) {
@@ -93,9 +88,7 @@ class AnalyzeByXPath(doc: Any) {
         val rules = ruleAnalyzes.splitRule("&&", "||", "%%")
 
         if (rules.size == 1) {
-            getResult(xPath)?.forEach {
-                result.add(getNodeText(it))
-            }
+            getStrings(xPath)?.let(result::addAll)
             return result
         } else {
             val results = ArrayList<List<String>>()
@@ -119,10 +112,8 @@ class AnalyzeByXPath(doc: Any) {
         val ruleAnalyzes = RuleAnalyzer(rule)
         val rules = ruleAnalyzes.splitRule("&&", "||")
         if (rules.size == 1) {
-            getResult(rule)?.let {
-                return it.joinToString("\n") { node -> getNodeText(node) }
-            }
-            return null
+            // 标签之间的空白也是文本节点, 合并时不留空行
+            return getStrings(rule)?.filter { it.isNotBlank() }?.joinToString("\n")
         } else {
             val textList = arrayListOf<String>()
             for (rl in rules) {
@@ -135,14 +126,6 @@ class AnalyzeByXPath(doc: Any) {
                 }
             }
             return textList.joinToString("\n")
-        }
-    }
-
-    private fun getNodeText(node: Node): String {
-        return when (node) {
-            is Element -> node.text()
-            is TextNode -> node.text()
-            else -> node.toString()
         }
     }
 }

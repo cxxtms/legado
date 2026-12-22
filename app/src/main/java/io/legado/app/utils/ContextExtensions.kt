@@ -127,7 +127,7 @@ fun Context.putPrefInt(key: String, value: Int) =
     defaultSharedPreferences.edit { putInt(key, value) }
 
 fun Context.getPrefLong(key: String, defValue: Long = 0L) =
-    defaultSharedPreferences.getLong(key, defValue)
+    defaultSharedPreferences.getLongLenient(key, defValue)
 
 fun Context.putPrefLong(key: String, value: Long) =
     defaultSharedPreferences.edit { putLong(key, value) }
@@ -147,9 +147,21 @@ fun Context.getCompatColor(@ColorRes id: Int): Int = ContextCompat.getColor(this
 fun Context.checkSelfUriPermission(uri: Uri, modeFlags: Int): Int =
     checkUriPermission(uri, Process.myPid(), Process.myUid(), modeFlags)
 
+/**
+ * 把默认 SP 里尚未落盘的改动同步写入磁盘。
+ *
+ * [putPrefString] 等走 apply(), 只改内存并排队延迟写盘; 紧接着杀进程会丢掉这次改动。
+ * 空的 commit() 会连同此前排队的改动一起写完才返回。
+ */
+@SuppressLint("ApplySharedPref")
+fun Context.flushDefaultSharedPreferences(): Boolean =
+    defaultSharedPreferences.edit().commit()
+
 fun Context.restart() {
     val intent: Intent? = packageManager.getLaunchIntentForPackage(packageName)
     intent?.let {
+        // 切换语言后立即重启: 不先落盘, 新进程读到的仍是旧语言
+        flushDefaultSharedPreferences()
         intent.addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK
                     or Intent.FLAG_ACTIVITY_CLEAR_TASK

@@ -12,6 +12,7 @@ import io.legado.app.help.source.exploreKinds
 import io.legado.app.model.script.JsEngines
 import io.legado.app.model.webBook.WebBook
 import io.legado.app.model.webBook.pluginFilterSessionOf
+import io.legado.app.help.http.SourceRequestTimeoutException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -168,7 +169,8 @@ object CheckSourceShared {
         }.onFailure {
             currentCoroutineContext().ensureActive()
             when {
-                it is TimeoutCancellationException -> source.addGroup("校验超时")
+                it is TimeoutCancellationException || it is SourceRequestTimeoutException ->
+                    source.addGroup("校验超时")
                 JsEngines.isJsException(it) -> source.addGroup("js失效")
                 it !is NoStackTraceException -> source.addGroup("网站失效")
             }

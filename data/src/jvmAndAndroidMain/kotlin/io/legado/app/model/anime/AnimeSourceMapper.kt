@@ -48,11 +48,14 @@ object AnimeSourceMapper {
 
     /** 详情刷新字段写回 (WebBook.getBookInfoAwait 语义: canReName=false 时保留用户已有名)。 */
     fun applyTo(book: Book, anime: SAnime, canReName: Boolean) {
-        if (canReName || book.name.isBlank()) book.name = anime.title
-        if (canReName || book.author.isBlank()) book.author = anime.author.orEmpty()
-        book.kind = anime.displayKind
-        book.coverUrl = anime.thumbnail_url
-        book.intro = anime.description
+        // 插件详情页常只填部分字段 (title 是 lateinit, 没填时读取直接抛): 没给的保留列表页已有的值
+        val title = runCatching { anime.title }.getOrNull()
+        if (!title.isNullOrBlank() && (canReName || book.name.isBlank())) book.name = title
+        val author = anime.author
+        if (!author.isNullOrBlank() && (canReName || book.author.isBlank())) book.author = author
+        anime.displayKind.takeIf { it.isNotBlank() }?.let { book.kind = it }
+        anime.thumbnail_url?.takeIf { it.isNotBlank() }?.let { book.coverUrl = it }
+        anime.description?.takeIf { it.isNotBlank() }?.let { book.intro = it }
     }
 }
 

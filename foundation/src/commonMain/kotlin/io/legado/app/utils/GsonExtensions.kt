@@ -61,13 +61,13 @@ fun Any?.toExportJsonText(): String = exportJsonText(toJsonElement())
 /** 复刻原 GsonExtensions.shared.kt 的 fromJsonObject<T>(json): Result<T>, 接受 String? */
 inline fun <reified T> Json.fromJsonObject(json: String?): Result<T> = runCatching {
     if (json.isNullOrEmpty()) throw SerializationException("json is null or empty")
-    decodeFromString<T>(json)
+    decodeLikeGson(serializer<T>(), json)
 }
 
 /** 复刻原 GsonExtensions.shared.kt 的 fromJsonArray<T>(json): Result<List<T>>, 接受 String? */
 inline fun <reified T> Json.fromJsonArray(json: String?): Result<List<T>> = runCatching {
     if (json.isNullOrEmpty()) throw SerializationException("json is null or empty")
-    decodeFromString<List<T>>(json)
+    decodeLikeGson(serializer<List<T>>(), json)
 }
 
 /**

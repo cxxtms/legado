@@ -1,5 +1,7 @@
 package io.legado.app.utils.scan
 
+import io.legado.app.constant.AppPattern
+
 /**
  * 正文 `<img>` 标签与属性扫描共用件。
  *
@@ -20,6 +22,48 @@ package io.legado.app.utils.scan
 object TagScan {
 
     private const val IMG = "img"
+
+    private val quotedParam = Regex("=\\s*\"[^\"<>]*,\\s*(?=\\{\\s*\")")
+
+    /**
+     * 属性值的结束引号下标，没有则为 -1；[start] 是值的首字符。
+     *
+     * 书源的图片地址可带请求参数，如 `src="https://a.com/1.jpg,{"headers":{"Referer":"…"}}"`，
+     * 参数里的双引号不是属性的结尾，按大括号配对找到真正的结尾。
+     */
+    fun valueEnd(text: String, start: Int, quote: Char): Int {
+        val end = text.indexOf(quote, start)
+        if (end == -1) return -1
+        val param = AppPattern.urlParamPattern.find(text.substring(start, end)) ?: return end
+        return paramEnd(text, start + param.range.last + 1, quote).takeIf { it != -1 } ?: end
+    }
+
+    /** [start] 处的 `{…}` 之后紧跟的 [quote] 下标，没有则为 -1。 */
+    private fun paramEnd(text: String, start: Int, quote: Char): Int {
+        var depth = 0
+        for (i in start until text.length) {
+            if (text[i] == '{') depth++
+            if (text[i] == '}' && --depth == 0) return if (text.getOrNull(i + 1) == quote) i + 1 else -1
+        }
+        return -1
+    }
+
+    /** 把属性值里请求参数的双引号转成 `&quot;`，否则 HTML 解析器会在第一个引号处截断地址。 */
+    fun escapeQuotedParams(html: String): String {
+        var match = quotedParam.find(html) ?: return html
+        val out = StringBuilder(html.length + 64)
+        var copied = 0
+        while (true) {
+            val start = match.range.last + 1
+            val end = paramEnd(html, start, '"')
+            if (end != -1) {
+                out.append(html, copied, start).append(html.substring(start, end).replace("\"", "&quot;"))
+                copied = end
+            }
+            match = quotedParam.find(html, maxOf(start, end)) ?: break
+        }
+        return out.append(html, copied, html.length).toString()
+    }
 
     /**
      * 从标签串 [tag] 中取属性 [attrName] 的值。
@@ -50,7 +94,7 @@ object TagScan {
                     if (valueStart >= n) return null
                     val quote = tag[valueStart]
                     return if (quote == '"' || quote == '\'') {
-                        val endQuote = tag.indexOf(quote, valueStart + 1)
+                        val endQuote = valueEnd(tag, valueStart + 1, quote)
                         if (endQuote == -1) null else tag.substring(valueStart + 1, endQuote)
                     } else {
                         var end = valueStart
@@ -129,8 +173,8 @@ object TagScan {
     /**
      * 逐个回调 [content] 中归一化形态 img 标签的 src。
      *
-     * 语义逐字等价于 `<img src="([^"]+)"`（忽略大小写）的 `Matcher.find()` 循环：
-     * 要求 `src="` 紧跟在 `<img ` 之后（恰好一个空格）、值非空且不含双引号；
+     * 语义等价于 `<img src="([^"]+)"`（忽略大小写）的 `Matcher.find()` 循环，只多认地址后的请求参数（见 [valueEnd]）：
+     * 要求 `src="` 紧跟在 `<img ` 之后（恰好一个空格）、值非空且参数之外不含双引号；
      * 命中后从右引号之后继续，未命中则只前进一个字符重新找（对齐 find() 的失败回退）。
      */
     inline fun forEachNormalizedImgSrc(content: String, onSrc: (src: String) -> Unit) {
@@ -141,7 +185,7 @@ object TagScan {
             val attrAt = at + 5 //"<img " 之后
             if (content.regionMatches(attrAt, "src=\"", 0, 5, ignoreCase = true)) {
                 val valueStart = attrAt + 5
-                val close = content.indexOf('"', valueStart)
+                val close = valueEnd(content, valueStart, '"')
                 if (close > valueStart) {
                     onSrc(content.substring(valueStart, close))
                     index = close + 1

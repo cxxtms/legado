@@ -19,6 +19,7 @@ import eu.kanade.tachiyomi.source.model.SManga
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import java.io.IOException
 
 /**
  * 漫画插件源取数委派实现 (data 层 [PluginSourceDelegate] 的漫画源实现)。
@@ -162,9 +163,10 @@ object MangaSourceDelegateImpl : PluginSourceDelegate {
         val pages = source.getPageList(sChapter)
         val content = with(MangaSourceMapper) {
             pages.toImgContent(sourceId = source.id) { page ->
-                // 延迟解析型插件源: imageUrl 未给时回退 HttpSource.getImageUrl (可抛, 逐页容错; 取消照常上抛)
+                // 延迟解析型插件源: imageUrl 未给时回退 HttpSource.getImageUrl (可抛, 逐页容错; 取消照常上抛)。
+                // 断网/超时也要上抛: 跳过的话, 缺页的正文会被存进缓存, 以后一直少这一页
                 runCatching { (source as? HttpSource)?.getImageUrl(page) }
-                    .onFailure { if (it is CancellationException) throw it }
+                    .onFailure { if (it is CancellationException || it is IOException) throw it }
                     .getOrNull()
             }
         }

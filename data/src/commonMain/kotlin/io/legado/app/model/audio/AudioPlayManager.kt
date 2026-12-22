@@ -259,12 +259,18 @@ class AudioPlayManager(
      */
     fun upPlayProgress(request: AudioPlayRequest) {
         progressSlot.restart {
+            var lastSave = TimeSource.Monotonic.markNow()
             while (currentCoroutineContext().isActive) {
                 val position = positionMs
                 // 流式资源 READY 时可能还没有时长，后续心跳与位置一起按实际媒体提交。
                 if (!AudioPlayShared.playPositionChanged(request, position, controller.duration)) break
                 postEvent(EventBus.AUDIO_BUFFER_PROGRESS, controller.bufferedPosition.toInt())
                 postEvent(EventBus.AUDIO_PROGRESS, position)
+                // 有声书一章常有几十分钟: 边播边存, 进程被系统杀掉时最多丢这一小段
+                if (lastSave.elapsedNow().inWholeMilliseconds >= PROGRESS_SAVE_INTERVAL_MS) {
+                    lastSave = TimeSource.Monotonic.markNow()
+                    AudioPlayShared.saveRead()
+                }
                 delay(1000)
             }
         }
@@ -616,6 +622,7 @@ class AudioPlayManager(
     private companion object {
         /** [NO_SEEK] 的空值 (真实位置不会是负数)。 */
         const val NO_SEEK = -1
+        const val PROGRESS_SAVE_INTERVAL_MS = 10_000L
 
         /** 引擎报告与 seek 目标的差值小于此值即认为远距离 seek 已生效 (毫秒)。 */
         const val SEEK_ACK_MS = 1000

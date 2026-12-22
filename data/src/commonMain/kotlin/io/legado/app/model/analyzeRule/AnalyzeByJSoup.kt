@@ -4,7 +4,9 @@ import com.fleeksoft.ksoup.Ksoup
 import com.fleeksoft.ksoup.nodes.Element
 import com.fleeksoft.ksoup.nodes.Node
 import com.fleeksoft.ksoup.parser.Parser
+import com.fleeksoft.ksoup.select.Collector
 import com.fleeksoft.ksoup.select.Elements
+import com.fleeksoft.ksoup.select.Evaluator
 
 /**
  * Created by GKF on 2018/1/25.
@@ -22,12 +24,14 @@ class AnalyzeByJSoup(doc: Any) {
         if (doc is Node) {
             return Ksoup.parse(doc.toString())
         }
-        if (doc.toString().startsWith("<?xml", true)) {
+        val text = doc.toString()
+        // 按 HTML 解析时 <link> 是空元素, 省略了 XML 声明的 RSS 会取不到文章地址
+        if (text.startsWith("<?xml", true) || text.startsWith("<rss", true)) {
             runCatching {
-                Ksoup.parse(doc.toString(), parser = Parser.xmlParser())
+                Ksoup.parse(text, parser = Parser.xmlParser())
             }.getOrNull()?.let { return it }
         }
-        return Ksoup.parse(doc.toString())
+        return Ksoup.parse(text)
     }
 
     /**
@@ -283,10 +287,8 @@ class AnalyzeByJSoup(doc: Any) {
                         "children" -> temp.children() //允许索引直接作为根元素，此时前置规则为空，效果与children相同
                         "class" -> temp.getElementsByClass(rules[1])
                         "tag" -> temp.getElementsByTag(rules[1])
-                        "id" -> {
-                            val el = temp.getElementById(rules[1])
-                            if (el != null) Elements(el) else Elements()
-                        }
+                        // 不用 getElementById: 不少网站同一个 id 出现多次, 要全部选中
+                        "id" -> Collector.collect(Evaluator.Id(rules[1]), temp)
                         "text" -> temp.getElementsContainingOwnText(rules[1])
                         else -> temp.select(beforeRule)
                     }

@@ -575,7 +575,8 @@ actual open class WebDav actual constructor(
             // jvmAndAndroidMain 用 response.message.isNotBlank(), Ktor 无 message 概念, 用 status.description
             val statusDescription = response.status.description
             if (statusDescription.isNotBlank() || body.isBlank()) {
-                throw WebDavException("${url}\n${code}:${statusDescription}")
+                val message = "${url}\n${code}:${statusDescription}"
+                throw if (code == 404) HttpNotFoundException(message) else WebDavException(message)
             }
             val document = Ksoup.parse(body)
             val exception = document.getElementsByTag("s:exception").firstOrNull()?.text()
@@ -585,7 +586,8 @@ actual open class WebDav actual constructor(
                     message ?: "$path doesn't exist. code:${code}"
                 )
             }
-            throw WebDavException(message ?: "未知错误 code:${code}")
+            val errorMessage = message ?: "未知错误 code:${code}"
+            throw if (code == 404) HttpNotFoundException(errorMessage) else WebDavException(errorMessage)
         }
     }
 

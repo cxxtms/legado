@@ -257,12 +257,12 @@ object BookList {
         analyzeRule.setContent(item)
         currentCoroutineContext().ensureActive()
         SourceDebugLoggers.log(bookSource.bookSourceUrl, "┌获取书名", log)
-        searchBook.name = analyzeRule.getString(ruleName)
+        searchBook.name = analyzeRule.getString(ruleName).trim()
         SourceDebugLoggers.log(bookSource.bookSourceUrl, "└${searchBook.name}", log)
         if (searchBook.name.isNotEmpty()) {
             currentCoroutineContext().ensureActive()
             SourceDebugLoggers.log(bookSource.bookSourceUrl, "┌获取作者", log)
-            searchBook.author = analyzeRule.getString(ruleAuthor)
+            searchBook.author = analyzeRule.getString(ruleAuthor).trim()
             SourceDebugLoggers.log(bookSource.bookSourceUrl, "└${searchBook.author}", log)
             if (filter?.invoke(searchBook.name, searchBook.author) == false) {
                 return null

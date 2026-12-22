@@ -44,6 +44,11 @@ import io.legado.app.ui.book.read.page.provider.LineBreaker.Companion.PRE_PANC_C
  * 比照避头点由前一行取簇下移，前一行交给两端对齐均排。下移量有预算：clreq 6.3.1.2 只把
  * 「一到两字空白」当均排常态，超出就按 6.1.1 注的救济措施局部不处理，免得把前一行拉得过松。
  *
+ * # 原版断行
+ *
+ * [platformBreaksOnly] = true 时只用平台断点表、不做孤字修正，与原版 `StaticLayout` 同口径；
+ * 平台给不出断点表时仍退化为中文禁则表。
+ *
  * # 输出
  *
  * [lineStartCluster] 为各行起始簇下标，长度 [lineCount] + 1（末位 = 总簇数）；
@@ -58,6 +63,7 @@ class LineBreaker(
     letterSpacingPx: Float,
     cnCharWidth: Float = 0f,
     noBreak: BooleanArray? = null,
+    private val platformBreaksOnly: Boolean = false,
 ) {
     private companion object {
         /** 禁行首标点（后置标点）；`/` `／` 为 clreq 6.1.1 basic 档的分隔号。 */
@@ -180,7 +186,7 @@ class LineBreaker(
             ensureCapacity(line + 1)
             lineStartCluster[line + 1] = size
             lineCount = line + 1
-            fixOrphanLastLine(indent, widthLimit, cnCharWidth, breakBefore)
+            if (!platformBreaksOnly) fixOrphanLastLine(indent, widthLimit, cnCharWidth, breakBefore)
         }
     }
 
@@ -208,7 +214,8 @@ class LineBreaker(
                 zhAllows
             } else {
                 while (op < opportunities.size && opportunities[op] < offset) op++
-                zhAllows && op < opportunities.size && opportunities[op] == offset
+                (zhAllows || platformBreaksOnly) &&
+                    op < opportunities.size && opportunities[op] == offset
             }
             offset += words[cluster].length
         }
