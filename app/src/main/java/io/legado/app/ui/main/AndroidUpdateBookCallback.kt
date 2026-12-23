@@ -19,8 +19,6 @@ import io.legado.app.ui.main.AndroidUpdateBookCallback.toastForceRefreshBusy
 import io.legado.app.ui.main.AndroidUpdateBookCallback.toastForceRefreshDone
 import io.legado.app.ui.main.AndroidUpdateBookCallback.toastForceRefreshStart
 import io.legado.app.utils.servicePendingIntent
-import io.legado.app.utils.startForegroundService
-import io.legado.app.utils.stopService
 import io.legado.app.utils.toastOnUi
 
 /**
@@ -32,15 +30,15 @@ import io.legado.app.utils.toastOnUi
  * [io.legado.app.help.service.DesktopUpdateBookCallback])。
  *
  * 桥接进度到 Android 通知栏 (逻辑与下沉前 MainViewModel.updateUpdateNotification 一致):
- * - [onProgressUpdate]: `startForegroundService<UpdateBookService>` + `NotificationManagerCompat.notify`
+ * - [onProgressUpdate]: [UpdateBookService.start] + `NotificationManagerCompat.notify`
  *   (NotificationCompat.Builder 设置进度)
- * - [onProgressCancel]: `stopService<UpdateBookService>` (取消通知)
+ * - [onProgressCancel]: [UpdateBookService.stop] (取消通知)
  * - [toastForceRefreshBusy]: `toastOnUi(androidAppString("force_refresh_busy"))`
  * - [toastForceRefreshStart] / [toastForceRefreshDone]: app 端原 MainViewModel 无此 toast
  *   (仅桌面端有), no-op
  *
  * # isActivityVisible 处理
- * 原 `updateUpdateNotification` 在 `isActivityVisible=true` 时直接 `stopService` 不显示通知
+ * 原 `updateUpdateNotification` 在 `isActivityVisible=true` 时直接停止服务, 不显示通知
  * (避免 Activity 可见时打扰用户)。MainActivity 经 [MainViewModel.isActivityVisible] 维护本标志
  * (MainViewModel 与书架 VM 各自的引擎共用本单例, 通知行为一致)。
  */
@@ -59,10 +57,11 @@ object AndroidUpdateBookCallback : UpdateBookCallback {
     ) {
         // Activity 可见时不显示通知 (与原 updateUpdateNotification 一致)
         if (isActivityVisible) {
-            App.instance.stopService<UpdateBookService>()
+            UpdateBookService.stop(App.instance)
             return
         }
-        App.instance.startForegroundService<UpdateBookService>()
+        // 服务没起来就不发通知: 通知由服务销毁时取消, 单独发会一直留在通知栏
+        if (!UpdateBookService.start(App.instance)) return
         if (NotificationManagerCompat.from(App.instance).areNotificationsEnabled()) {
             // title/content 已由 UpdateBookShared 计算 (appString(AppStringKey.update_toc /
             // force_refresh_book) → "update_toc" / "force_refresh_book"
@@ -97,7 +96,7 @@ object AndroidUpdateBookCallback : UpdateBookCallback {
     }
 
     override fun onProgressCancel() {
-        App.instance.stopService<UpdateBookService>()
+        UpdateBookService.stop(App.instance)
     }
 
     override fun toastForceRefreshBusy() {
