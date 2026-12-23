@@ -123,18 +123,27 @@ actual open class WebDav actual constructor(
             )
         }
         // 凭据只在真实发送前处理 (含重定向各跳): 先删掉可能从上一跳继承下来的认证头,
-        // 再按实际 URL 判范围并写唯一新头; 取不到就不发。
+        // 再按实际 URL 判范围并写唯一新头; 首跳取不到就不发, 重定向的后续各跳不带凭据照发
+        // (网盘把下载转到存储直链时, 目标地址本来就不在配置范围内)。
         val authInterceptor = Interceptor { chain ->
             var request = chain.request().newBuilder().removeHeader(authorization.name).build()
             val provider = authProvider
             if (provider != null) {
+                val firstUrl = chain.call().request().url.toString()
+                val hopUrl = request.url.toString()
                 val current = runBlockingInScope(EmptyCoroutineContext) {
-                    provider.authorizationFor(request.url.toString())
-                } ?: throw IOException("WebDav 请求不在当前配置范围内: ${request.url}")
-                request = request
-                    .newBuilder()
-                    .header(current.name, current.data)
-                    .build()
+                    provider.authorizationFor(hopUrl)
+                        ?: provider.authorizationFor(firstUrl)
+                            ?.takeIf { keepsCredentialsOnRedirect(firstUrl, hopUrl) }
+                }
+                if (current != null) {
+                    request = request
+                        .newBuilder()
+                        .header(current.name, current.data)
+                        .build()
+                } else if (hopUrl == firstUrl) {
+                    throw IOException("WebDav 请求不在当前配置范围内: ${request.url}")
+                }
             } else if (request.url.host.equals(host, true)) {
                 request = request
                     .newBuilder()

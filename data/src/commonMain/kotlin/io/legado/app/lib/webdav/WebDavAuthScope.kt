@@ -1,6 +1,7 @@
 package io.legado.app.lib.webdav
 
 import io.legado.app.data.AppDbProviders
+import io.legado.app.utils.canonicalizeUri
 import io.kotlingeekdev.urireference.URIReference
 
 /**
@@ -63,9 +64,30 @@ fun isRequestUrlInScope(scopeUrl: String, requestUrl: String): Boolean {
     return targetPath.startsWith(prefix)
 }
 
-/** URI 规范化两遍: 上游库一次规范化后仍可能出现新的点段/编码点段, 二次规范化后才是稳定形态。 */
+/**
+ * 重定向到配置范围之外的 [hopUrl] 时, 是否沿用首跳 [firstUrl] 的凭据。
+ *
+ * 网盘常把下载转到别的地址 (存储直链、同站的下载目录), 那一跳照常发送; 账号密码只跟到同一台
+ * 服务器: 协议与端口不变, 或 http 升级为 https。换了服务器或降级为 http 时不带。
+ */
+fun keepsCredentialsOnRedirect(firstUrl: String, hopUrl: String): Boolean {
+    val first = normalizeUri(firstUrl) ?: return false
+    val hop = normalizeUri(hopUrl) ?: return false
+    val firstScheme = httpScheme(first.scheme) ?: return false
+    val hopScheme = httpScheme(hop.scheme) ?: return false
+    val firstHost = first.host?.value ?: return false
+    if (!firstHost.equals(hop.host?.value, ignoreCase = true)) return false
+    if (firstScheme != hopScheme) return firstScheme == "http"
+    return effectivePort(first, firstScheme) == effectivePort(hop, hopScheme)
+}
+
+/**
+ * URI 规范化两遍: 上游库一次规范化后仍可能出现新的点段/编码点段, 二次规范化后才是稳定形态。
+ *
+ * 先转义非法字符: 配置里的目录名可以是中文或带空格, 实际请求 URL 则已转义, 不统一就永远比不上。
+ */
 private fun normalizeUri(url: String): URIReference? = runCatching {
-    URIReference.parse(url).normalize()?.normalize()
+    URIReference.parse(url.canonicalizeUri()).normalize()?.normalize()
 }.getOrNull()
 
 /** WebDav 配置里的 dav/davs 与实际 HTTP 协议等价。 */
