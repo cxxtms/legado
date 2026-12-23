@@ -29,6 +29,7 @@ import io.legado.app.help.tts.SystemTtsEngineInfo
 import io.legado.app.ui.compose.component.AppDialogScaffold
 import io.legado.app.ui.compose.component.AppDialogSizes
 import io.legado.app.ui.compose.component.AppRadioButton
+import io.legado.app.ui.compose.component.AppSwitchRow
 import io.legado.app.ui.compose.component.FastScrollLazyColumn
 import io.legado.app.ui.compose.component.OverflowMenu
 import io.legado.app.ui.compose.theme.AppTheme
@@ -46,6 +47,7 @@ import legado.ui.generated.resources.import_local
 import legado.ui.generated.resources.import_on_line
 import legado.ui.generated.resources.login
 import legado.ui.generated.resources.speak_engine
+import legado.ui.generated.resources.speak_engine_book_only
 import legado.ui.generated.resources.system_default
 import legado.ui.generated.resources.test
 import org.jetbrains.compose.resources.painterResource
@@ -68,8 +70,8 @@ import org.jetbrains.compose.resources.stringResource
  * # 与原版的差异 (KMP 限制 + 2026-10-12 用户拍板)
  *
  * - 系统引擎列表 [systemEngines] 仅安卓端能列出, 其余端只有"系统默认"一行
- * - 原版底部"书籍/通用/取消"三个按钮不保留: 选中由调用方保存，成功后更新 [selectedEngineUrl]，
- *   关闭走标题栏返回/点遮罩
+ * - 原版底部"书籍/通用/取消"三个按钮改成列表上方的"仅用于本书"开关: 选中由调用方保存，
+ *   成功后更新 [selectedEngineUrl]，关闭走标题栏返回/点遮罩
  * - 标题栏三点菜单 + 行级 登录/测试 为新增功能 (原版菜单只有导入导出族)
  *
  * # 样式 (Arco Design 规范)
@@ -91,6 +93,8 @@ import org.jetbrains.compose.resources.stringResource
  * @param onImportDefault 导入默认规则 (标题栏三点菜单)
  * @param onExport 导出引擎列表 (标题栏三点菜单)
  * @param onDismiss 关闭回调
+ * @param isBookOnly 选中的引擎是否只用于当前书; null = 没有当前书, 不显示开关
+ * @param onBookOnlyChange 拨动"仅用于本书"开关
  */
 @Composable
 fun SpeakEngineDialog(
@@ -107,6 +111,8 @@ fun SpeakEngineDialog(
     onExport: () -> Unit,
     onDismiss: () -> Unit,
     systemEngines: List<SystemTtsEngineInfo> = emptyList(),
+    isBookOnly: Boolean? = null,
+    onBookOnlyChange: (Boolean) -> Unit = {},
 ) {
     val colors = AppTheme.colors
     val selectedSystemEngine = SystemTtsEngineInfo.packageNameOf(selectedEngineUrl)
@@ -147,6 +153,16 @@ fun SpeakEngineDialog(
             modifier = Modifier.fillMaxWidth(),
             wrapContentHeight = true,
         ) {
+            if (isBookOnly != null) {
+                item(key = "bookOnly") {
+                    AppSwitchRow(
+                        label = stringResource(Res.string.speak_engine_book_only),
+                        checked = isBookOnly,
+                        contentPadding = PaddingValues(horizontal = DesignTokens.spacingLg),
+                        onCheckedChange = onBookOnlyChange,
+                    )
+                }
+            }
             // 系统默认行 (与原版 sysDefault item 对齐)
             item(key = "sysDefault") {
                 EngineRow(

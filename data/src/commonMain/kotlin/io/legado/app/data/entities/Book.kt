@@ -277,6 +277,9 @@ data class Book(
             ?: (!isImage && !isEpub && AppConfigProviders.get().replaceEnableDefault)
     }
 
+    /** 本书单独的翻页动画, null = 跟随界面设置 (原版备份里用负数表示跟随)。 */
+    fun ownPageAnim(): Int? = config.pageAnim?.takeIf { it >= 0 }
+
     fun getUnreadChapterNum(): Int =
         (simulatedTotalChapterNum() - durChapterIndex + if (durChapterPos < 0) -1 else 0)
             .coerceAtLeast(0)
@@ -313,7 +316,7 @@ data class Book(
     @Serializable
     data class ReadConfig(
         var reverseToc: Boolean = false,
-        //var pageAnim: Int? = null,
+        var pageAnim: Int? = null,// 本书单独的翻页动画, 读取走 [ownPageAnim]
         var reSegment: Boolean = false,
         var imageStyle: String? = null,
         var useReplaceRule: Boolean? = null,// 正文使用净化替换规则
@@ -369,7 +372,7 @@ data class Book(
 
         companion object {
             /**
-             * ignoreUnknownKeys: 容忍已删除/未来新增字段(如注释掉的 pageAnim)。
+             * ignoreUnknownKeys: 容忍已删除/未来新增字段。
              * 默认值齐全 → 天然容忍缺字段, 读全部 GSON 旧行。
              * encodeDefaults 保持默认 false: 只写非默认字段, 输出紧凑(读兼容即可, 不追字节等同 GSON)。
              */

@@ -436,8 +436,9 @@ open class ReadBookShared : CoroutineScope {
 
     val contentLoadFinish get() = curChapter != null || msg != null
 
+    /** 当前书生效的翻页动画: 本书单独设置优先, 否则用界面设置里的。 */
     fun pageAnim(): Int {
-        val anim = ReadBookConfigProviders.get().pageAnim
+        val anim = bookValue?.ownPageAnim() ?: ReadBookConfigProviders.get().pageAnim
         return if (bookValue?.config?.imageStyle
                 .equals(Book.imgStyleSingle, true) && anim == scrollPageAnim
         ) {

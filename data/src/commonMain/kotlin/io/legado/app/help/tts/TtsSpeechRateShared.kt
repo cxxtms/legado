@@ -21,3 +21,6 @@ fun configuredTtsSpeechRate(): Int {
 
 /** 语速档位 → 引擎倍率 (对照原版 `TTSReadAloudService.upSpeechRate` 的 `(ttsSpeechRate + 5) / 10f`)。 */
 fun ttsSpeechRateScale(rate: Int): Float = (rate + 5) / 10f
+
+/** 在线引擎规则里 `speakSpeed` 的取值 (对照原版 `HttpReadAloudService` 的 `speechRatePlay + 5`)。 */
+fun configuredHttpSpeakSpeed(): Int = configuredTtsSpeechRate() + 5

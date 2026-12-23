@@ -104,12 +104,19 @@ class BookReadConfigConverterCompatTest {
 
     @Test
     fun `未知字段应被忽略而非报错`() {
-        // 模拟被注释掉的 pageAnim 及未来新增字段
         val json = """{"reverseToc":true,"pageAnim":2,"futureField":"x","imageStyle":"SINGLE"}"""
         val decoded = converters.stringToReadConfig(json)
         assertNotNull(decoded)
         assertEquals(true, decoded!!.reverseToc)
         assertEquals("SINGLE", decoded.imageStyle)
+        assertEquals("旧版存的本书翻页动画应读回来", 2, Book(readConfig = decoded).ownPageAnim())
+    }
+
+    @Test
+    fun `旧版用负数表示跟随全局翻页动画`() {
+        val decoded = converters.stringToReadConfig("""{"pageAnim":-1}""")
+        assertNull(Book(readConfig = decoded).ownPageAnim())
+        assertNull(Book().ownPageAnim())
     }
 
     @Test

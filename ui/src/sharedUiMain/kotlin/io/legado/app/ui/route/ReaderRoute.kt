@@ -55,6 +55,7 @@ import io.legado.app.model.ReadBookPlatforms
 import io.legado.app.model.session.sessionCopy
 import io.legado.app.ui.about.AppLogDialog
 import io.legado.app.ui.book.bookmark.BookmarkDialog
+import io.legado.app.ui.book.read.BookPageAnimDialog
 import io.legado.app.ui.book.read.CharsetDialog
 import io.legado.app.ui.book.read.ContentEditDialog
 import io.legado.app.ui.book.read.DownloadDialog
@@ -72,6 +73,7 @@ import io.legado.app.ui.book.manage.ShelfDeleteConfirmDialog
 import io.legado.app.ui.book.manage.ShelfDeleteRequest
 import io.legado.app.ui.book.manage.confirmShelfDelete
 import io.legado.app.ui.book.manage.startShelfDelete
+import io.legado.app.ui.book.read.ReaderBrightnessEffect
 import io.legado.app.ui.book.read.ReaderDialogEvent
 import io.legado.app.ui.book.read.ReaderPlatformProvider
 import io.legado.app.ui.book.read.ReaderPlatformProviders
@@ -107,6 +109,7 @@ import io.legado.app.ui.compose.platform.VolumeKeyPageTurnHandler
 import io.legado.app.ui.compose.platform.performBack
 import io.legado.app.ui.compose.platform.readerDirectionalKeys
 import io.legado.app.ui.compose.platform.rememberCustomPageKeys
+import io.legado.app.ui.compose.platform.repeatingWhen
 import io.legado.app.ui.reader.ReaderDictWord
 import io.legado.app.ui.root.AppNavigator
 import io.legado.app.ui.root.AppRoute
@@ -571,12 +574,15 @@ fun ReaderRoute(
             }
         }
     }
-    // 音量键翻页 (对照原版 ReadBookKeyHandler VOLUME_UP/DOWN 分支; 2026-08 用户拍板:
-    // 恒生效不提供开关, 已移除 AppConfig.volumeKeyPage 配置读取, 始终拦截音量键翻页)
-    // 长按策略 (2026-08 用户拍板): 与漫画页一致——TRIGGER 连翻 + 200ms 节流,
+    // 音量键翻页 (对照原版 ReadBookActivity.volumeKeyPage): 开关每次按键现读, 改完立即生效;
+    // 开关关掉、或朗读中且没开"朗读时音量键翻页"时不拦截, 由系统调音量
+    // 按住时连翻还是只翻一页由"长按按键连续翻页"开关决定, 同样现读;
     // 接线收敛在共享 VolumeKeyPageTurnHandler (单击翻页 / 长按连翻节流 / 抬起消费)
     VolumeKeyPageTurnHandler(
-        enabled = { isTopEntry && !menuController.state.isVisible },
+        enabled = {
+            isTopEntry && !menuController.state.isVisible && volumeKeyTurnsPage()
+        },
+        repeatsOnHold = { AppConfigProviders.get().keyPageOnLongPress },
         throttle = pageTurnThrottle,
     ) { volumeUp ->
         screenModel.viewModel.turnPage(
@@ -586,13 +592,16 @@ fun ReaderRoute(
     // 自定义翻页键 (对照原版 ReadBookKeyHandler.onKeyDown 的 isPrevKey/isNextKey 最先判定,
     // 2026-08 键盘迁移时消费端被砍, 现恢复)。注册在方向键/音量键之后 → 快捷键栈顶优先,
     // 复刻原版"自定义键先于内置键判定"的覆盖语义 (如把 ← 绑成翻页可覆盖方向键默认行为)。
-    // FILTER = 原版 event.repeatCount > 0 忽略; 菜单可见时不响应 (原版 menuLayoutIsVisible 守卫);
+    // 按住时是否连翻与音量键同一个开关 (对照原版 keyPageOnLongPress);
+    // 菜单可见时不响应 (原版 menuLayoutIsVisible 守卫);
     // 翻页走与方向键/音量键共用的 pageTurnThrottle (对照原版 handleKeyPage → keyPageDebounce)。
     // 每次重组现读偏好 (对照原版每次按键现读 SharedPreferences), PageKeyDialog 确认后立即生效。
     val customPageKeys = rememberCustomPageKeys(KeyRepeatPolicy.FILTER)
     if (!customPageKeys.isEmpty()) {
         AppShortcutHandler(
-            shortcuts = customPageKeys.shortcuts,
+            shortcuts = {
+                customPageKeys.shortcuts.repeatingWhen(AppConfigProviders.get().keyPageOnLongPress)
+            },
             enabled = { isTopEntry && !menuController.state.isVisible },
         ) { shortcut ->
             pageTurnThrottle.tryTurn {
@@ -604,6 +613,11 @@ fun ReaderRoute(
         }
     }
     // endregion
+
+    // 阅读页亮度只在本页处于栈顶时生效 (原版亮度写在阅读 Activity 自己的窗口上)
+    if (isTopEntry) {
+        ReaderBrightnessEffect(provider, screenModel, menuController.state.brightness)
+    }
 
     // pointerInput(Unit) 长驻协程不随重组重启, 栈顶判定经 State 间接读拿最新值
     // (同 ReadViewComposable latestXxx 惯例)
@@ -1034,6 +1048,8 @@ fun ReaderRoute(
         is ReaderDialogEvent.ReadStyle -> {
             ReadStyleDialogHost(
                 onDismiss = { closeDialog() },
+                bookPageAnim = { screenModel.currentBook?.ownPageAnim() },
+                onClearBookPageAnim = { screenModel.setBookPageAnim(null) },
             )
         }
 
@@ -1279,6 +1295,20 @@ fun ReaderRoute(
             }
         }
 
+        // 本书单独的翻页动画 (对照原版 menu_page_anim: 改完重建翻页委托并重排当前章)
+        is ReaderDialogEvent.PageAnim -> {
+            BookPageAnimDialog(
+                current = screenModel.currentBook?.ownPageAnim(),
+                onSelect = { anim ->
+                    screenModel.setBookPageAnim(anim)
+                    ReadBookEvents.postConfig(
+                        ReadConfigChange.PAGE_ANIM, ReadConfigChange.LOAD_CONTENT
+                    )
+                },
+                onDismiss = { closeDialog() },
+            )
+        }
+
         // 离线缓存 (对照原版 menu_download → showDownloadDialog → CacheBook.start)
         is ReaderDialogEvent.Download -> {
             val book = screenModel.currentBook
@@ -1350,6 +1380,15 @@ fun ReaderRoute(
         },
         onDismiss = { shelfDeleteRequest = null },
     )
+}
+
+/** 音量键此刻是否用来翻页 (对照原版 ReadBookActivity.volumeKeyPage; 朗读暂停时按没在朗读算)。 */
+private fun volumeKeyTurnsPage(): Boolean {
+    val config = AppConfigProviders.get()
+    if (!config.volumeKeyPage) return false
+    val platform = ReadBookPlatforms.get()
+    val isReadingAloud = platform.isReadAloudRun && !platform.isReadAloudPause
+    return !isReadingAloud || config.volumeKeyPageOnPlay
 }
 
 /**

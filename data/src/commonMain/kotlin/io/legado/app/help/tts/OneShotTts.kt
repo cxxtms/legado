@@ -3,7 +3,6 @@ package io.legado.app.help.tts
 import io.legado.app.constant.AppLog
 import io.legado.app.data.AppDbProviders
 import io.legado.app.data.entities.HttpTTS
-import io.legado.app.help.config.AppConfigProviders
 import io.legado.app.help.toast.Toasters
 import io.legado.app.service.defaultTtsEngineConfig
 import io.legado.app.utils.ignoreError
@@ -186,7 +185,7 @@ class OneShotTts(
             override fun onBufferingUpdate(percent: Int) = Unit
         }
         runCatching {
-            player.setRequest(channel.config, text, AppConfigProviders.get().ttsSpeechRate)
+            player.setRequest(channel.config, text, configuredHttpSpeakSpeed())
             player.prepare()
         }.onFailure {
             AppLog.put("一次性朗读 url 求值失败", it)

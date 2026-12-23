@@ -485,7 +485,7 @@ private fun FilletText(text: String, isBottomBackground: Boolean) {
 
 /** 单选弹窗（radio 列表），供 list/iconList 复用 */
 @Composable
-private fun SingleChoiceDialog(
+internal fun SingleChoiceDialog(
     title: String,
     entries: List<String>,
     selectedIndex: Int,

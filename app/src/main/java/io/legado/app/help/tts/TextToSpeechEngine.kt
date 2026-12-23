@@ -42,6 +42,9 @@ class TextToSpeechEngine(private val engineName: String? = null) {
         }
 
     private var tts: TextToSpeech? = null
+
+    /** 最近一次设定的语速, 底层实例重建后要重新带上; null = 用系统语速。 */
+    private var speechRate: Float? = null
     private var pendingOnReady: (() -> Unit)? = null
     private var pendingOnError: ((Int) -> Unit)? = null
 
@@ -65,6 +68,8 @@ class TextToSpeechEngine(private val engineName: String? = null) {
         } else {
             TextToSpeech(App.instance, listener, engineName)
         }
+        // 语速只是请求参数, 不必等连接成功
+        speechRate?.let { tts?.setSpeechRate(it) }
     }
 
     @Synchronized
@@ -119,7 +124,10 @@ class TextToSpeechEngine(private val engineName: String? = null) {
         return TextToSpeech.SUCCESS
     }
 
+    /** 引擎还没创建或没就绪时也可以设, 创建后生效。 */
+    @Synchronized
     fun setSpeechRate(rate: Float) {
+        speechRate = rate
         tts?.setSpeechRate(rate)
     }
 

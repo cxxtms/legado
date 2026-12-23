@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.legado.app.constant.AppConst
+import io.legado.app.constant.PageAnim
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.LocalDate
 import io.legado.app.data.entities.localDateNow
@@ -26,14 +27,25 @@ import io.legado.app.ui.compose.component.AppNumberField
 import io.legado.app.ui.compose.component.AppSelectorDialog
 import io.legado.app.ui.compose.component.AppSwitch
 import io.legado.app.ui.compose.component.AppTextField
+import io.legado.app.ui.compose.preference.SingleChoiceDialog
 import io.legado.app.ui.compose.theme.AppTheme
 import io.legado.app.ui.compose.theme.AppTheme.DesignTokens
+import legado.ui.generated.resources.Res
+import legado.ui.generated.resources.book_page_anim
+import legado.ui.generated.resources.btn_default_s
+import legado.ui.generated.resources.page_anim_cover
+import legado.ui.generated.resources.page_anim_none
+import legado.ui.generated.resources.page_anim_scroll
+import legado.ui.generated.resources.page_anim_simulation
+import legado.ui.generated.resources.page_anim_slide
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * 阅读菜单选择器对话框集 (iOS/鸿蒙/desktop 共用, 对照 app 端 ReadMenu 的
  * activity.selector / activity.alert 弹窗):
  * - [SimulatedReadingDialog]: 模拟追读配置 (开关 + 起始日期 + 起始章节 + 每日章节)
  * - [ImageStyleDialog]: 图片样式 4 项选择器
+ * - [BookPageAnimDialog]: 本书单独的翻页动画
  * - [DownloadDialog]: 离线缓存起止章节号
  * - [CharsetDialog]: 文本编码选择器
  *
@@ -161,6 +173,35 @@ fun ImageStyleDialog(
         onItemSelected = { index ->
             onApply(styles[index])
         },
+    )
+}
+
+/**
+ * 本书单独的翻页动画选择框 (对照 app 端 showPageAnimConfig: 第一项"默认"= 跟随界面设置)。
+ *
+ * @param current 本书当前的单独设置, null = 跟随界面设置
+ * @param onSelect 选中后回调, null = 跟随界面设置
+ */
+@Composable
+fun BookPageAnimDialog(
+    current: Int?,
+    onSelect: (anim: Int?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val options = listOf(
+        null to stringResource(Res.string.btn_default_s),
+        PageAnim.coverPageAnim to stringResource(Res.string.page_anim_cover),
+        PageAnim.slidePageAnim to stringResource(Res.string.page_anim_slide),
+        PageAnim.simulationPageAnim to stringResource(Res.string.page_anim_simulation),
+        PageAnim.scrollPageAnim to stringResource(Res.string.page_anim_scroll),
+        PageAnim.noAnim to stringResource(Res.string.page_anim_none),
+    )
+    SingleChoiceDialog(
+        title = stringResource(Res.string.book_page_anim),
+        entries = options.map { it.second },
+        selectedIndex = options.indexOfFirst { it.first == current },
+        onDismissRequest = onDismiss,
+        onSelected = { index -> onSelect(options[index].first) },
     )
 }
 

@@ -281,6 +281,18 @@ interface AppConfigAccessor {
      */
     val doublePageHorizontal: String
         get() = PreferenceProviders.get().getString(PreferKey.doublePageHorizontal, "0")
+
+    /** 小说阅读页音量键翻页, 默认开; 关掉后音量键交还系统调音量。 */
+    val volumeKeyPage: Boolean
+        get() = PreferenceProviders.get().getBoolean(PreferKey.volumeKeyPage, true)
+
+    /** 正在朗读时音量键是否仍翻页, 默认关 (调朗读音量); [volumeKeyPage] 关掉时不起作用。 */
+    val volumeKeyPageOnPlay: Boolean
+        get() = PreferenceProviders.get().getBoolean(PreferKey.volumeKeyPageOnPlay, false)
+
+    /** 小说阅读页按住翻页键 (音量键、自定义翻页键) 是否连续翻页, 默认开; 关掉后按住只翻一页。 */
+    val keyPageOnLongPress: Boolean
+        get() = PreferenceProviders.get().getBoolean(PreferKey.keyPageOnLongPress, true)
 }
 
 /**

@@ -428,6 +428,14 @@ class MainActivity : BaseComposeActivity(imageBg = false) {
         screenOffTimerStart()
     }
 
+    /** 阅读页窗口亮度 1..255, null = 跟随系统 (对照原版 ReadMenu.setScreenBrightness) */
+    fun setReaderBrightness(level: Int?) {
+        val brightness = level?.let { it / 255f }
+            ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        if (window.attributes.screenBrightness == brightness) return
+        window.attributes = window.attributes.apply { screenBrightness = brightness }
+    }
+
     /**
      * 自动翻页开启/停止时切换强制常亮 (对照原版 autoPage() 的
      * screenTimeOut = -1L + screenOffTimerStart, autoPageStop() 的 upScreenTimeOut)。

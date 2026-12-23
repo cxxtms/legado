@@ -208,7 +208,16 @@
     <string name="replace_scope">Replacement object. Book name or source url is available</string>
     <string name="menu_action_group">Groups</string>
     <string name="sys_file_picker">System file picker</string>
+    <string name="volume_key_page">Volume keys to turn page</string>
     <string name="volume_key_page_on_play">Volume keys to turn page when reading</string>
+    <string name="key_page_on_long_press">キー長押しで連続ページめくり</string>
+    <string name="show_brightness_view">明るさ調整バーを表示</string>
+    <string name="brightness_auto">明るさの自動調整</string>
+    <string name="adjust_pos">位置を変更</string>
+    <string name="non_action">何もしない</string>
+    <string name="book_page_anim">ページめくり効果（この本）</string>
+    <string name="speak_engine_book_only">この本だけに適用</string>
+    <string name="speak_engine_book_only_summary">%1$s（この本のみ）</string>
     <string name="allow_update">Enable update</string>
     <string name="disable_update">Disable update</string>
     <string name="split_long_chapter">拆分超长章节</string>

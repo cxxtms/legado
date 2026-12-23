@@ -64,7 +64,16 @@
     <string name="text_full_justify">Text justified</string>
     <string name="text_bottom_justify">Text align bottom</string>
     <string name="hang_first_punctuation">Hang punctuation at paragraph start</string>
+    <string name="volume_key_page">Volume keys to turn page</string>
     <string name="volume_key_page_on_play">Volume keys to turn page when reading</string>
+    <string name="key_page_on_long_press">Hold a page key to keep turning pages</string>
+    <string name="show_brightness_view">Show brightness widget</string>
+    <string name="brightness_auto">Auto brightness</string>
+    <string name="adjust_pos">Adjustment position</string>
+    <string name="non_action">None</string>
+    <string name="book_page_anim">Flip animation (this book)</string>
+    <string name="speak_engine_book_only">Only for this book</string>
+    <string name="speak_engine_book_only_summary">%1$s (this book only)</string>
     <string name="page_touch_slop_title">Sliding Page Threshold</string>
     <string name="auto_change_source">Change source automatically</string>
     <string name="preview_image_by_click">Click to preview image</string>

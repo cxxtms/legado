@@ -56,6 +56,8 @@ import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.LocalIndication
@@ -86,6 +88,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -159,7 +162,7 @@ enum class ReadMenuAction {
     CHANGE_SOURCE, CHAPTER_CHANGE_SOURCE, BOOK_CHANGE_SOURCE,
     REFRESH, REFRESH_DUR, REFRESH_AFTER, REFRESH_ALL,
     DOWNLOAD, TOC_REGEX, SET_CHARSET,
-    ADD_BOOKMARK, EDIT_CONTENT, SYNC_PROGRESS, SIMULATED_READING,
+    ADD_BOOKMARK, EDIT_CONTENT, PAGE_ANIM, SYNC_PROGRESS, SIMULATED_READING,
     ENABLE_REPLACE, KEYWORD_HIGHLIGHT, SAME_TITLE_REMOVED, RE_SEGMENT, REVIEW,
     DEL_RUBY_TAG, DEL_H_TAG, IMAGE_STYLE, UPDATE_TOC, LOG, HELP,
 }
@@ -233,6 +236,9 @@ interface ReadMenuState {
     val nextEnabled: Boolean
     val autoPage: Boolean
     val isNightTheme: Boolean
+
+    /** 阅读页亮度 (菜单侧边的亮度条) */
+    val brightness: ReaderBrightness
 
     // ---- 动画生命周期回调 ----
     fun onTransitionIdle(shown: Boolean)
@@ -380,6 +386,7 @@ open class BaseReadMenuState(
     override var autoPage: Boolean by mutableStateOf(false)
     override var isNightTheme: Boolean by mutableStateOf(currentNightTheme())
         protected set
+    override val brightness = ReaderBrightness()
 
     /** 待执行的收起完成回调 (对照原版 ReadMenu.onMenuOutEnd) */
     private var onMenuOutEnd: (() -> Unit)? = null
@@ -525,6 +532,7 @@ open class BaseReadMenuState(
             }
 
             ReadMenuAction.EDIT_CONTENT -> screenModel.postDialogEvent(ReaderDialogEvent.EditContent)
+            ReadMenuAction.PAGE_ANIM -> screenModel.postDialogEvent(ReaderDialogEvent.PageAnim)
             ReadMenuAction.LOG -> screenModel.postDialogEvent(ReaderDialogEvent.Log)
 
             ReadMenuAction.REFRESH_AFTER -> {
@@ -648,6 +656,7 @@ open class BaseReadMenuState(
         // 以参数为准立即置位（applyDayNight 内部发的 RECREATE 会驱动画布/页眉页脚重建，
         // 不额外发 ReadConfigChange —— 切日/夜只换颜色分支，排版参数没变）
         isNightTheme = newNight
+        brightness.reload()
     }
 
     override fun clickPre() {
@@ -715,7 +724,8 @@ open class BaseReadMenuState(
         title = book?.name
         val curChapter = screenModel.currentChapter
         chapterName = curChapter?.title
-        chapterUrl = book?.let { curChapter?.getAbsoluteURL(it) }
+        // 本地书没有网址 (菜单里也不显示), 不去解析: 解析必失败并打印整段异常堆栈
+        chapterUrl = book?.takeIf { !it.isLocal }?.let { curChapter?.getAbsoluteURL(it) }
         chapterNameVisible = !chapterName.isNullOrEmpty()
         chapterUrlVisible = !chapterUrl.isNullOrEmpty() && book?.isLocal == false
         prevEnabled = screenModel.viewModel.canMoveToPrevChapter()
@@ -749,6 +759,7 @@ open class BaseReadMenuState(
 
     override fun upNightTheme() {
         isNightTheme = currentNightTheme()
+        brightness.reload()
     }
 }
 
@@ -784,21 +795,42 @@ fun ReadMenuOverlay(state: ReadMenuState) {
                     indication = null,
                 ) { state.onBgClick() }
         )
-        AnimatedVisibility(
-            visibleState = vs,
-            modifier = Modifier.align(Alignment.TopCenter),
-            enter = slideInVertically(spec(200)) { -it },
-            exit = slideOutVertically(spec(200)) { -it },
-        ) {
-            ReadMenuTopBar(state)
-        }
-        AnimatedVisibility(
-            visibleState = vs,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            enter = slideInVertically(spec(150)) { it },
-            exit = slideOutVertically(spec(200)) { it },
-        ) {
-            ReadMenuBottom(state)
+        // 顶栏、亮度条、底栏依次排开, 中间空白处不拦点击 (落到上面的背景层收起菜单)
+        Column(Modifier.fillMaxSize()) {
+            AnimatedVisibility(
+                visibleState = vs,
+                enter = slideInVertically(spec(200)) { -it },
+                exit = slideOutVertically(spec(200)) { -it },
+            ) {
+                ReadMenuTopBar(state)
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                if (state.brightness.isBarShown) {
+                    // 限定名: 外层是 Column, 不写会解析成 ColumnScope 的同名重载
+                    androidx.compose.animation.AnimatedVisibility(
+                        visibleState = vs,
+                        modifier = Modifier.align(
+                            if (state.brightness.isBarOnRight) AbsoluteAlignment.CenterRight
+                            else AbsoluteAlignment.CenterLeft
+                        ),
+                        enter = fadeIn(if (state.animate) tween(200) else snap()),
+                        exit = fadeOut(if (state.animate) tween(200) else snap()),
+                    ) {
+                        ReaderBrightnessBar(
+                            brightness = state.brightness,
+                            palette = rememberReadMenuPalette(state.immersive, state.bgColor, state.textColor),
+                            modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp),
+                        )
+                    }
+                }
+            }
+            AnimatedVisibility(
+                visibleState = vs,
+                enter = slideInVertically(spec(150)) { it },
+                exit = slideOutVertically(spec(200)) { it },
+            ) {
+                ReadMenuBottom(state)
+            }
         }
     }
 }
@@ -1038,6 +1070,7 @@ private fun TopOverflowMenu(state: ReadMenuState, tint: Color) {
             }
             OverflowItem("bookmark_add") { click(ReadMenuAction.ADD_BOOKMARK) }
             OverflowItem("edit_content") { click(ReadMenuAction.EDIT_CONTENT) }
+            OverflowItem("book_page_anim") { click(ReadMenuAction.PAGE_ANIM) }
             if (menu.syncProgressVisible) {
                 OverflowItem("sync_book_progress_t") { click(ReadMenuAction.SYNC_PROGRESS) }
             }

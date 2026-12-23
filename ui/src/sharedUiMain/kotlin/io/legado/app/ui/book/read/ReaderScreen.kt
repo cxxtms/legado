@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntSize
 import io.legado.app.data.entities.Bookmark
@@ -132,6 +133,8 @@ fun ReaderScreen(
         CompositionLocalProvider(LocalReaderTextMeasurer provides readerTextMeasurer) {
             ReadViewComposable(
                 viewModel = state.viewModel,
+                // 正文独立成层：菜单出现/移除时不必把整页文字重画一遍
+                modifier = Modifier.graphicsLayer {},
                 batteryLevel = batteryLevel,
                 clockText = clockText,
                 onClick = { actions.onPageClick() },

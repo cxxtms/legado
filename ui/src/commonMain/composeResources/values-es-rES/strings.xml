@@ -208,7 +208,16 @@
     <string name="replace_scope">Objeto sustituto. El nombre del libro o la URL de origen están disponibles</string>
     <string name="menu_action_group">Grupos</string>
     <string name="sys_file_picker">Selector de archivos del sistema</string>
+    <string name="volume_key_page">Botones de volumen para pasar página</string>
     <string name="volume_key_page_on_play">Botones de volumen para pasar las páginas mientras lee</string>
+    <string name="key_page_on_long_press">Mantener pulsada la tecla para seguir pasando páginas</string>
+    <string name="show_brightness_view">Mostrar widget de brillo</string>
+    <string name="brightness_auto">Brillo automático</string>
+    <string name="adjust_pos">Cambiar posición</string>
+    <string name="non_action">Sin acciones</string>
+    <string name="book_page_anim">Animación de hojeada (este libro)</string>
+    <string name="speak_engine_book_only">Solo para este libro</string>
+    <string name="speak_engine_book_only_summary">%1$s (solo este libro)</string>
     <string name="allow_update">Activar actualizaciones</string>
     <string name="disable_update">Desactivar actualizaciones</string>
     <string name="split_long_chapter">Dividir secciones largas</string>

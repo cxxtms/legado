@@ -151,6 +151,12 @@ interface ReaderPlatformProvider {
      */
     fun onKeepLightChange(screenModel: ReaderScreenModel) {}
 
+    /** 设置阅读窗口的亮度 (1..255), null = 跟随系统; 不支持的平台忽略。 */
+    fun setScreenBrightness(screenModel: ReaderScreenModel, level: Int?) {}
+
+    /** [screenModel] 不再占用窗口亮度, 还原成跟随系统; 亮度已归别的阅读页时不动。 */
+    fun releaseScreenBrightness(screenModel: ReaderScreenModel) {}
+
     /**
      * 页内文字选择完成（长按选中文字后抬起）：携带选中文本与选区几何快照（全窗坐标，
      * 文字投影并集 + 两个手柄矩形同次定格，见 [SelectionGeometry]；几何失效时
@@ -956,6 +962,14 @@ class ReaderScreenModel(
         }
     }
 
+    /** 设置本书单独的翻页动画, null = 跟随界面设置。内存里立即生效, 再落库。 */
+    fun setBookPageAnim(anim: Int?) {
+        val book = currentBook ?: return
+        if (book.config.pageAnim == anim) return
+        book.config.pageAnim = anim
+        scope.launch { saveReadConfig(book) { it.pageAnim = anim } }
+    }
+
     fun initBook(book: Book, chapterIndex: Int?, chapterPos: Int? = null) {
         contentRequests.value = ContentRequest(book.toRouteRef(), chapterIndex, chapterPos, fromRoute = false)
     }
@@ -1727,6 +1741,9 @@ sealed interface ReaderDialogEvent {
 
     /** 图片样式 4 项选择器 (对照原版 menu_image_style) */
     data object ImageStyle : ReaderDialogEvent
+
+    /** 本书单独的翻页动画 (对照原版 menu_page_anim → showPageAnimConfig) */
+    data object PageAnim : ReaderDialogEvent
 
     /** 离线缓存起止章节 (对照原版 menu_download → showDownloadDialog) */
     data object Download : ReaderDialogEvent

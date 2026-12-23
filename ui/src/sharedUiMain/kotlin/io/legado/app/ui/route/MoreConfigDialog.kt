@@ -96,7 +96,8 @@ private fun MoreConfigBody(
                     ReadBookEvents.postConfig(ReadConfigChange.LOAD_CONTENT)
                 }
 
-                PreferKey.showReadTitleAddition -> ReadBookEvents.postActionBarChange()
+                PreferKey.showReadTitleAddition,
+                PreferKey.showBrightnessView -> ReadBookEvents.postActionBarChange()
                 PreferKey.progressBarBehavior -> ReadBookEvents.postSeekBarChange()
             }
         },

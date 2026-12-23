@@ -71,10 +71,15 @@ import org.jetbrains.compose.resources.stringResource
  * 由阅读菜单"界面"按钮弹起; 内嵌子配置在此打开, 不再 push 整屏路由: 版面 (边距+提示信息
  * 合并)/背景文字弹窗打开期间本弹窗隐藏 (对照原版 tvPadding / showBgTextConfig 先
  * dismissAllowingStateLoss; 提示弹窗原版 tvTip 为子对话框叠层, 与边距合并后统一隐藏)。
+ *
+ * @param bookPageAnim 当前书单独的翻页动画, null = 跟随这里的全局设置
+ * @param onClearBookPageAnim 在这里改了全局动画, 取消当前书的单独设置
  */
 @Composable
 fun ReadStyleDialogHost(
     onDismiss: () -> Unit,
+    bookPageAnim: () -> Int? = { null },
+    onClearBookPageAnim: () -> Unit = {},
 ) {
     var subConfig by remember { mutableStateOf(ReadStyleSubConfig.NONE) }
     // 版面/背景文字弹窗打开期间不显示本弹窗 (对照原版 tvPadding / showBgTextConfig 先
@@ -97,6 +102,8 @@ fun ReadStyleDialogHost(
                     ReadStyleContent(
                         onShowLayoutConfig = { subConfig = ReadStyleSubConfig.LAYOUT },
                         onShowBgTextConfig = { subConfig = ReadStyleSubConfig.BG_TEXT },
+                        bookPageAnim = bookPageAnim,
+                        onClearBookPageAnim = onClearBookPageAnim,
                     )
                 }
             }
@@ -123,6 +130,8 @@ private enum class ReadStyleSubConfig { NONE, LAYOUT, BG_TEXT }
 private fun ReadStyleContent(
     onShowLayoutConfig: () -> Unit,
     onShowBgTextConfig: (Int) -> Unit,
+    bookPageAnim: () -> Int?,
+    onClearBookPageAnim: () -> Unit,
 ) {
     val readBookConfig = ReadBookConfigProviders.get()
     var showFontSelect by remember { mutableStateOf(false) }
@@ -158,10 +167,12 @@ private fun ReadStyleContent(
                 }
             override val chineseType: Int
                 get() = AppConfigProviders.get().chineseConverterType
+            // 显示当前书实际用的动画; 在这里改即改全局, 本书的单独设置随之取消 (对照原版 rgPageAnim)
             override var pageAnim: Int
-                get() = readBookConfig.pageAnim
+                get() = bookPageAnim() ?: readBookConfig.pageAnim
                 set(value) {
                     readBookConfig.pageAnim = value
+                    onClearBookPageAnim()
                 }
             override var shareLayout: Boolean
                 get() = readBookConfig.shareLayout

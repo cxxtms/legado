@@ -1147,6 +1147,8 @@ class AndroidPlatformCapabilities(
     override fun isLandscape(): Boolean =
         activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
+    override fun hasReaderBrightness(): Boolean = true
+
     // 对照 ChapterProvider.upLayout 的 appCtx.isPad（"平板/横屏双页" auto 分支）
     override fun isTablet(): Boolean = activity.isPad
 

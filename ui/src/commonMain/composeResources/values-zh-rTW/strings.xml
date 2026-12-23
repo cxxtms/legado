@@ -211,7 +211,16 @@
     <string name="replace_scope">取代範圍，選填書名或者書源url</string>
     <string name="menu_action_group">分組</string>
     <string name="sys_file_picker">系統檔案選擇器</string>
+    <string name="volume_key_page">音量鍵翻頁</string>
     <string name="volume_key_page_on_play">朗讀時音量鍵翻頁</string>
+    <string name="key_page_on_long_press">長按按鍵連續翻頁</string>
+    <string name="show_brightness_view">顯示亮度調節控制項</string>
+    <string name="brightness_auto">自動亮度</string>
+    <string name="adjust_pos">調整位置</string>
+    <string name="non_action">無操作</string>
+    <string name="book_page_anim">翻頁動畫（本書）</string>
+    <string name="speak_engine_book_only">僅用於本書</string>
+    <string name="speak_engine_book_only_summary">%1$s（僅本書）</string>
     <string name="allow_update">允許更新</string>
     <string name="disable_update">禁止更新</string>
     <string name="split_long_chapter">分割超長章節</string>

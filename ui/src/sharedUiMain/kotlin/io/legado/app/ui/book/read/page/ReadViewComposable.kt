@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -298,18 +299,22 @@ fun ReadViewComposable(
         // 底部强制系统手势区高度（px）：Android 30+ 手势导航时非 0，其余平台/三键导航恒 0
         // （见 MandatoryGestureInsets）。对照原版 ReadView.onTouchEvent 开头的
         // mandatorySystemGestures 拦截：落在该带子内的触摸不参与阅读手势
-        val mandatoryGestureBottomPx = rememberMandatoryGestureBottomPx()
+        // 该 inset 随系统栏显隐动画逐帧变化：放进独立小组件读取，这里只经 State 在触摸时取值，
+        // 否则菜单收起隐藏系统栏时整个阅读页会逐帧重组
+        val mandatoryGestureBottomPx = remember { mutableIntStateOf(0) }
+        MandatoryGestureBottomObserver { mandatoryGestureBottomPx.intValue = it }
         // 拦截阈值（全窗坐标）：y 超过 全窗高 - 手势区高 即落在带子内（对照原版
         // event.y > windowManager.currentWindowMetrics.bounds.height() - insets.bottom）
-        val mandatoryGestureBoundPx = pageHeightPx - mandatoryGestureBottomPx.toFloat()
+        val latestPageHeightPx by rememberUpdatedState(pageHeightPx)
+        val isInMandatoryGestureArea: (Float) -> Boolean = { y ->
+            y > latestPageHeightPx - mandatoryGestureBottomPx.intValue
+        }
         // 坐标基准: 触摸/鼠标坐标是全窗坐标（含状态栏区域），排版/绘制基准是正文区原点
         // = 窗口原点 + 状态栏 + 页眉（正文区即页眉/页脚布局占位子节点之间的空间），
         // 所有命中入口先减 systemBarTopPx + 页眉实测高再判行/列（对照原版
         // contentTextView.click(x, y - headerHeight)，headerHeight 含 vwStatusBar + llHeader）。rememberUpdatedState：pointerInput(Unit)
         // 长驻协程不随重组重启，经 State 间接读保证取到最新 inset。
         val latestSystemBarTopPx by rememberUpdatedState(systemBarTopPx)
-        // 强制手势区拦截阈值（rememberUpdatedState：手势长驻协程不随重组重启，经 State 间接读）
-        val latestMandatoryGestureBoundPx by rememberUpdatedState(mandatoryGestureBoundPx)
         // 页眉实测高（rememberUpdatedState：手势长驻协程不随重组重启，经 State 间接读）
         val latestHeaderTipPx by rememberUpdatedState(headerTipMeasured)
         // 批注气泡回调 (rememberUpdatedState: onTapAt lambda 内间接读, 同上)
@@ -644,7 +649,7 @@ fun ReadViewComposable(
                         // !pressDown 早退、UP/CANCEL 首行 !pressDown return，状态机零动作；
                         // 本层 return 后 awaitEachGesture 不再处理本手势（内部等全部抬起
                         // 再等下一个 DOWN），净效果一致
-                        if (downY > latestMandatoryGestureBoundPx) return@awaitEachGesture
+                        if (isInMandatoryGestureArea(downY)) return@awaitEachGesture
                         val slop = viewConfiguration.touchSlop
                         // 第二道 slop 阈值（平方）：自定义 pageTouchSlop，0 = 未自定义 → 回退
                         // 平台 slop（对照原版 ReadView.upPageSlopSquare 的
@@ -782,7 +787,7 @@ fun ReadViewComposable(
                             // 不消费、速度不更新），移出带子恢复；UP/CANCEL 不受此判据限制
                             // （break 后走收尾分支，原版同样放行）。不能只判 DOWN：从正文区
                             // 按下拖进带子的翻页必须停住，防翻页动画与系统返回手势打架
-                            if (change.position.y > latestMandatoryGestureBoundPx) continue
+                            if (isInMandatoryGestureArea(change.position.y)) continue
                             lastX = change.position.x
                             lastY = change.position.y
                             if (!firstSlopPassed) {
@@ -963,6 +968,13 @@ fun ReadViewComposable(
                 },
         ) {}
     }
+}
+
+/** 单独一个重组作用域读取底部强制手势区高度，变化只通知 [onChange]，不牵动阅读页。 */
+@Composable
+private fun MandatoryGestureBottomObserver(onChange: (Int) -> Unit) {
+    val bottomPx = rememberMandatoryGestureBottomPx()
+    SideEffect { onChange(bottomPx) }
 }
 
 /**

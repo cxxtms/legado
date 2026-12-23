@@ -82,10 +82,11 @@ class TTSReadAloudService : BaseReadAloudService() {
         }
         engine = created
         initializedEngineName = engineName
+        // 不能放进就绪回调: 就绪前到达的 play() 会用自己的回调顶掉它, 语速就丢了
+        upSpeechRate()
         created.ensureReady(
             block = {
                 if (engine !== created || generation != engineGeneration) return@ensureReady
-                upSpeechRate()
                 if (readAloudController.state.value == ReadAloudControllerShared.ReadAloudState.PLAYING) play()
             },
             onError = {

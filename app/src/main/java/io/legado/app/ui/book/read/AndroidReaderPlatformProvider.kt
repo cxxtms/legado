@@ -186,6 +186,20 @@ class AndroidReaderPlatformProvider(
         activity.upScreenTimeOut()
     }
 
+    // 当前占用窗口亮度的阅读页: 两个阅读页交接时, 旧页的还原不能冲掉新页刚设的亮度
+    private var brightnessOwner: ReaderScreenModel? = null
+
+    override fun setScreenBrightness(screenModel: ReaderScreenModel, level: Int?) {
+        brightnessOwner = screenModel
+        activity.setReaderBrightness(level)
+    }
+
+    override fun releaseScreenBrightness(screenModel: ReaderScreenModel) {
+        if (brightnessOwner !== screenModel) return
+        brightnessOwner = null
+        activity.setReaderBrightness(null)
+    }
+
     override fun onEnter(screenModel: ReaderScreenModel) {
         // 幂等: 重复进入时先注销旧注册 (上一轮异常路径可能未走 onExit),
         // 否则旧 receiver 永不注销, ACTION_TIME_TICK/ACTION_BATTERY_CHANGED 按泄漏份数重复触发
@@ -468,8 +482,11 @@ private class AndroidReaderMenuState(
 
     override fun hide() {
         visibleState.targetState = false
-        // 菜单收起后按 hideStatusBar/hideNavigationBar 配置恢复
-        activity.upReaderSystemBars(menuVisible = false)
+        // 系统栏等菜单滑出播完再隐藏 (对照原版 menuOutListener.onAnimationEnd →
+        // upSystemUiVisibility): 由 readerMenuLayoutVisible 落回 false 时的根层窗口策略下发。
+        // 边滑边隐藏会让顶栏高度逐帧变化, 收起发顿。
+        // 菜单还没露面就被收起时没有这次状态变化, 在这里直接恢复
+        if (visibleState.isIdle) activity.upReaderSystemBars(menuVisible = false)
     }
 
     // 章节链接点击: 浏览器或内置 WebView (对照 app 端 ReadMenu.onChapterViewClick)
@@ -607,10 +624,6 @@ private class AndroidReaderMenuState(
         super.upMenuView()
         titleBarAdditionVisible = AppConfig.showReadTitleBarAddition
     }
-
-    // 翻页动画选择器已删除: 原版该选择器回调忽略索引 (selector { _, _ -> success() }),
-    // 选完不写任何动画值, 仅发 PAGE_ANIM + LOAD_CONTENT —— 属于无效的死 UI。
-    // 翻页动画统一在界面设置弹窗 (ReadStyleScreen 的 5 个单选项) 配置。
 
     // 自动翻页控制面板 (对照原版 AutoReadDialog: 速度滑条 + 目录/主菜单/停止/设置)
     // 已上移 shared: 面板由 ReaderRoute 渲染 AutoReadPanelDialogHost,

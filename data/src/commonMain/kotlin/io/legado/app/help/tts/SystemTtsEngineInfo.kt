@@ -21,6 +21,9 @@ data class SystemTtsEngineInfo(
 
     companion object {
 
+        /** 明确指定系统默认引擎的配置串 (与原版写入的相同); 本书单独设置里 null 表示跟随全局, 要用它区分。 */
+        val SYSTEM_DEFAULT_CONFIG = SystemTtsEngineInfo("系统默认", "").toEngineConfig()
+
         /** 配置串指定的系统引擎包名; 系统默认 / 在线引擎 id / 无法解析时为 null。 */
         fun packageNameOf(engineConfig: String?): String? {
             if (engineConfig.isNullOrBlank()) return null

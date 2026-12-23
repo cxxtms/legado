@@ -48,6 +48,7 @@ import legado.ui.generated.resources.ic_baseline_close
 import legado.ui.generated.resources.menu
 import legado.ui.generated.resources.next_chapter
 import legado.ui.generated.resources.next_page
+import legado.ui.generated.resources.non_action
 import legado.ui.generated.resources.prev_page
 import legado.ui.generated.resources.previous_chapter
 import legado.ui.generated.resources.read_aloud_next_paragraph
@@ -66,7 +67,7 @@ import org.jetbrains.compose.resources.stringResource
  * TL/TC/TR (Top-Left/Center/Right), ML/MC/MR (Middle), BL/BC/BR (Bottom)。
  * 默认值与 AppConfig cachedIntPref 默认值一致, 用于未配置时回退。
  *
- * 动作值含义见 [ClickActionDialog.actions] (0=菜单, 1=下一页, 2=上一页, ...)。
+ * 动作值含义见 [ClickActionDialog.actions] (-1=无操作, 0=菜单, 1=下一页, 2=上一页, ...)。
  */
 data class ClickActionConfig(
     val tl: Int = 2,
@@ -94,7 +95,7 @@ data class ClickActionConfig(
  * # 原业务逻辑保留
  *
  * - 3x3 网格 9 个区域, 每格点击弹 selector 选动作 (与原版 `context.selector(...)` 对齐)
- * - 13 个可选动作 (0=菜单/1=下一页/2=上一页/3=下一章/4=上一章/5=朗读上一段/6=朗读下一段/
+ * - 可选动作 (-1=无操作/0=菜单/1=下一页/2=上一页/3=下一章/4=上一章/5=朗读上一段/6=朗读下一段/
  *   7=添加书签/9=替换状态切换/10=目录/11=全文搜索/13=朗读暂停/继续)
  * - 顶部标题栏 + 关闭按钮 (与原版 `R.string.click_regional_config` + ic_baseline_close 对齐)
  *
@@ -119,13 +120,14 @@ fun ClickActionDialog(
     val translucent = Color(0x99343434)
     val cardShape = DesignTokens.shapeSm
 
-    // 13 个可选动作 (key=动作值, value=动作名), 顺序与原版 actions linkedMapOf 完全一致
+    // 可选动作 (key=动作值, value=动作名), 顺序与原版 actions linkedMapOf 完全一致
     // rememberString 是 @Composable, 不能在 remember{} 内调用, 直接每次重组时构建
     // (rememberString 内部已有缓存, 不会重复查资源)
     val actionValues = remember {
-        listOf(0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 13)
+        listOf(-1, 0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 13)
     }
     val actionNames = listOf(
+        stringResource(Res.string.non_action),
         stringResource(Res.string.menu),
         stringResource(Res.string.next_page),
         stringResource(Res.string.prev_page),

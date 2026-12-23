@@ -17,6 +17,7 @@ import legado.ui.generated.resources.double_page_title
 import legado.ui.generated.resources.double_page_value
 import legado.ui.generated.resources.hang_first_punctuation
 import legado.ui.generated.resources.keep_light
+import legado.ui.generated.resources.key_page_on_long_press
 import legado.ui.generated.resources.page_touch_slop_title
 import legado.ui.generated.resources.preview_image_by_click
 import legado.ui.generated.resources.progress_bar_behavior
@@ -29,9 +30,12 @@ import legado.ui.generated.resources.screen_direction_title
 import legado.ui.generated.resources.screen_direction_value
 import legado.ui.generated.resources.screen_time_out
 import legado.ui.generated.resources.screen_time_out_value
+import legado.ui.generated.resources.show_brightness_view
 import legado.ui.generated.resources.show_read_title_addition
 import legado.ui.generated.resources.text_bottom_justify
 import legado.ui.generated.resources.text_full_justify
+import legado.ui.generated.resources.volume_key_page
+import legado.ui.generated.resources.volume_key_page_on_play
 import org.jetbrains.compose.resources.stringArrayResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -62,10 +66,11 @@ fun MoreConfigScreen(
     val progressBarEntries = stringArrayResource(Res.array.progress_bar_behavior_title)
     val progressBarValues = stringArrayResource(Res.array.progress_bar_behavior_value)
 
-    // 按平台过滤: 桌面无系统栏/无屏幕方向, 这三项拨了没有任何效果
+    // 按平台过滤: 桌面无系统栏/无屏幕方向, 亮度条仅安卓端有, 不支持的端拨了没有任何效果
     val caps = PlatformCapabilityProviders.get()
     val hasSystemBars = caps.hasSystemBars()
     val hasScreenOrientation = caps.hasScreenOrientation()
+    val hasReaderBrightness = caps.hasReaderBrightness()
 
     val titleScreenDirection = stringResource(Res.string.screen_direction)
     val titleKeepLight = stringResource(Res.string.keep_light)
@@ -76,8 +81,12 @@ fun MoreConfigScreen(
     val titleTextFullJustify = stringResource(Res.string.text_full_justify)
     val titleTextBottomJustify = stringResource(Res.string.text_bottom_justify)
     val titleHangFirstPunctuation = stringResource(Res.string.hang_first_punctuation)
+    val titleVolumeKeyPage = stringResource(Res.string.volume_key_page)
+    val titleVolumeKeyPageOnPlay = stringResource(Res.string.volume_key_page_on_play)
+    val titleKeyPageOnLongPress = stringResource(Res.string.key_page_on_long_press)
     val titlePageTouchSlop = stringResource(Res.string.page_touch_slop_title)
     val titleAutoChangeSource = stringResource(Res.string.auto_change_source)
+    val titleShowBrightnessView = stringResource(Res.string.show_brightness_view)
     val titlePreviewImageByClick = stringResource(Res.string.preview_image_by_click)
     val titleClickRegionalConfig = stringResource(Res.string.click_regional_config)
     val titleShowReadTitleAddition = stringResource(Res.string.show_read_title_addition)
@@ -160,7 +169,25 @@ fun MoreConfigScreen(
                 isBottomBackground = true,
                 onCheckedChange = { onPrefChange(PreferKey.hangFirstPunctuation) },
             )
-            // 音量键翻页恒生效 (2026-08 用户拍板), 无开关条目; 滚轮翻页已彻底禁用 (2026-08 用户拍板), 无开关条目
+            // 滚轮翻页已彻底禁用 (2026-08 用户拍板), 无开关条目
+            switchPreference(
+                prefKey = PreferKey.volumeKeyPage,
+                title = titleVolumeKeyPage,
+                defaultValue = true,
+                isBottomBackground = true,
+            )
+            switchPreference(
+                prefKey = PreferKey.volumeKeyPageOnPlay,
+                title = titleVolumeKeyPageOnPlay,
+                defaultValue = false,
+                isBottomBackground = true,
+            )
+            switchPreference(
+                prefKey = PreferKey.keyPageOnLongPress,
+                title = titleKeyPageOnLongPress,
+                defaultValue = true,
+                isBottomBackground = true,
+            )
             preference(
                 title = titlePageTouchSlop,
                 summary = pageTouchSlopSummary,
@@ -173,6 +200,15 @@ fun MoreConfigScreen(
                 defaultValue = true,
                 isBottomBackground = true,
             )
+            if (hasReaderBrightness) {
+                switchPreference(
+                    prefKey = PreferKey.showBrightnessView,
+                    title = titleShowBrightnessView,
+                    defaultValue = true,
+                    isBottomBackground = true,
+                    onCheckedChange = { onPrefChange(PreferKey.showBrightnessView) },
+                )
+            }
             switchPreference(
                 prefKey = PreferKey.previewImageByClick,
                 title = titlePreviewImageByClick,

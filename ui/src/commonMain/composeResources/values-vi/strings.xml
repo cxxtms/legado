@@ -207,7 +207,16 @@
     <string name="replace_scope">Đối tượng thay thế. Tên sách hoặc URL nguồn có sẵn</string>
     <string name="menu_action_group">Nhóm</string>
     <string name="sys_file_picker">Bộ chọn tệp hệ thống</string>
+    <string name="volume_key_page">Phím âm lượng lật trang</string>
     <string name="volume_key_page_on_play">Phím âm lượng lật trang khi đọc</string>
+    <string name="key_page_on_long_press">Nhấn giữ phím để lật trang liên tục</string>
+    <string name="show_brightness_view">Hiển thị widget độ sáng</string>
+    <string name="brightness_auto">Độ sáng tự động</string>
+    <string name="adjust_pos">Điều chỉnh vị trí</string>
+    <string name="non_action">Không có</string>
+    <string name="book_page_anim">Hiệu ứng lật trang (sách này)</string>
+    <string name="speak_engine_book_only">Chỉ dùng cho sách này</string>
+    <string name="speak_engine_book_only_summary">%1$s (chỉ sách này)</string>
     <string name="allow_update">Kích hoạt cập nhật</string>
     <string name="disable_update">Vô hiệu hóa cập nhật</string>
     <string name="split_long_chapter">Chia chương quá dài</string>
