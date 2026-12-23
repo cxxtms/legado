@@ -22,7 +22,7 @@ class GitHubReleaseChecker(
 ) : UpdateChecker {
 
     override suspend fun check(request: UpdateCheckRequest): UpdateCheckResult = runCatching {
-        val release = fetchRelease(request.isBeta)
+        val release = fetchRelease(request.isBeta) ?: return UpdateCheckResult.UpToDate
         val latestVersion = release.releaseVersion
         if (!AppVersions.isNewer(latestVersion, request.currentVersionName)) {
             return UpdateCheckResult.UpToDate
@@ -41,7 +41,8 @@ class GitHubReleaseChecker(
         )
     }.getOrElse { UpdateCheckResult.Failed(it) }
 
-    private suspend fun fetchRelease(isBeta: Boolean): GithubRelease {
+    /** 仓库还没发布过正式版时 (GitHub 对 latest 返回 404) 返回 null: 没有更新可装, 不算检查失败。 */
+    private suspend fun fetchRelease(isBeta: Boolean): GithubRelease? {
         val url = if (isBeta) {
             "https://api.github.com/repos/$repo/releases/tags/beta"
         } else {
@@ -51,6 +52,7 @@ class GitHubReleaseChecker(
         // KmpResponse 实现 Closeable, 必须关闭 (原版 AppUpdate.kt 用 `.use {}`); commonMain 无
         // Closeable.use 扩展, 用 try/finally close() 等价实现, 非 2xx 抛异常分支也确保关闭
         try {
+            if (!isBeta && res.code == 404) return null
             if (!res.isSuccessful) throw NoStackTraceException("获取新版本出错(${res.code})")
             val body = res.body.text()
             if (body.isBlank()) throw NoStackTraceException("获取新版本出错")
@@ -61,7 +63,7 @@ class GitHubReleaseChecker(
     }
 
     companion object {
-        const val DEFAULT_REPO = "huajideshutiao/legado"
+        const val DEFAULT_REPO = "cxxtms/legado"
 
         /**
          * 资产排序权重: 先按平台后缀优先级 (msi 优于 zip), 再按架构匹配度
