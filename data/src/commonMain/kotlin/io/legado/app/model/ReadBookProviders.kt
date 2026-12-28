@@ -64,6 +64,12 @@ object ActiveReadBookRegistry {
 
 interface ActiveReadAloudOwner {
     val readBook: ReadBookShared
+
+    /** 报给朗读的当前阅读位置, 与 [positionUpdates] 同口径。 */
+    val currentPosition: ReadAloudPosition
+        get() = readBook.positionSnapshot.value.let {
+            ReadAloudPosition(readBook.durChapterIndexValue, it.chapterPosition, it.origin)
+        }
     val positionUpdates: Flow<ReadAloudPosition>
     val chapterUpdates: Flow<ReadAloudChapterUpdate>
     fun chapterText(chapterIndex: Int): String?
@@ -138,6 +144,12 @@ object ActiveReadAloudHostPorts : ReadAloudHostPorts {
         return true
     }
 
+    override fun isSamePage(chapterIndex: Int, firstPosition: Int, secondPosition: Int): Boolean {
+        val chapter = currentChapter?.takeIf { it.chapterIndex == chapterIndex } ?: return true
+        return chapter.getPageIndexByCharIndex(firstPosition) ==
+            chapter.getPageIndexByCharIndex(secondPosition)
+    }
+
     /**
      * 该章正文是否已排版就绪: 三章滑窗内命中该章, 且首屏不是占位/消息页。
      *
@@ -155,9 +167,7 @@ object ActiveReadAloudHostPorts : ReadAloudHostPorts {
     }
 
     override val currentPosition: ReadAloudPosition?
-        get() = ownerSnapshot?.readBook?.let {
-            ReadAloudPosition(it.durChapterIndexValue, it.durChapterPosValue)
-        }
+        get() = ownerSnapshot?.currentPosition
 
     override val positionUpdates: Flow<ReadAloudPosition> =
         _owner.flatMapLatest { it?.positionUpdates ?: kotlinx.coroutines.flow.emptyFlow() }

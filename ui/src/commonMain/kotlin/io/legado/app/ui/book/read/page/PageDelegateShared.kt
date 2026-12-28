@@ -191,6 +191,9 @@ interface PageDelegateShared {
     fun hasNext(): Boolean
     // endregion
 
+    /** 朗读挪动了滚动位置: 页和偏移一起取走, 免得两者差一帧画面闪一下。只有滚动模式需要。 */
+    fun syncScrollPosition() = Unit
+
     // region 生命周期
     /** 释放资源（对应 app 端 `PageDelegate.onDestroy`） */
     fun onDestroy()

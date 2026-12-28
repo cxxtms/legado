@@ -26,7 +26,7 @@ import org.junit.Assert.assertTrue
 import java.io.File
 
 /** 测试专用的本地书: 建一本、在阅读页打开, 用完只删自己这一本。 */
-class ReaderTestBook {
+class ReaderTestBook(private val content: String = defaultContent()) {
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context: Context = instrumentation.targetContext.applicationContext
@@ -44,13 +44,7 @@ class ReaderTestBook {
         }
 
     fun open() {
-        file.writeText(
-            (1..6).joinToString("\n") { chapter ->
-                "第${chapter}章 测试章节\n" + (1..60).joinToString("\n") { paragraph ->
-                    "　　这是第${chapter}章的第${paragraph}段。" + "山高月小，水落石出，清风徐来，水波不兴。".repeat(3)
-                }
-            }
-        )
+        file.writeText(content)
         // 上次运行若被中途杀掉, 测试书会留在书架里挡住导入
         runBlocking {
             appDb.bookDao.findByName(file.nameWithoutExtension)
@@ -192,8 +186,13 @@ class ReaderTestBook {
         appDb.bookDao.delete(target)
     }
 
-    fun waitFor(message: String, pollMillis: Long = 100, condition: () -> Boolean) {
-        val deadline = SystemClock.elapsedRealtime() + 20_000
+    fun waitFor(
+        message: String,
+        pollMillis: Long = 100,
+        timeoutMillis: Long = 20_000,
+        condition: () -> Boolean,
+    ) {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMillis
         while (true) {
             var satisfied = false
             instrumentation.runOnMainSync { satisfied = condition() }
@@ -201,5 +200,11 @@ class ReaderTestBook {
             assertTrue(message, SystemClock.elapsedRealtime() < deadline)
             SystemClock.sleep(pollMillis)
         }
+    }
+}
+
+private fun defaultContent() = (1..6).joinToString("\n") { chapter ->
+    "第${chapter}章 测试章节\n" + (1..60).joinToString("\n") { paragraph ->
+        "　　这是第${chapter}章的第${paragraph}段。" + "山高月小，水落石出，清风徐来，水波不兴。".repeat(3)
     }
 }

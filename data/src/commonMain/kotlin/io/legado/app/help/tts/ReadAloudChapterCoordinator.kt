@@ -29,6 +29,12 @@ class ReadAloudChapterCoordinator(
     /** 续读互斥: 排版就绪与装载答复可能同时到达, 不能并发重建会话。 */
     private val retrying = atomic(false)
 
+    /** [onPosition] 最近看到的阅读位置; 还没开始看时为 null。 */
+    private val seenPosition = atomic<ReadAloudPosition?>(null)
+
+    /** 有进度因为用户刚挪过位置、或阅读页还没换到这一章而没报。 */
+    private val progressHeld = atomic(false)
+
     /**
      * 当前朗读段在章内占据的字符区间。
      *
@@ -51,8 +57,7 @@ class ReadAloudChapterCoordinator(
     fun syncParagraphStart(index: Int, geometry: ReadAloudPlanBuilder.Geometry) {
         if (index < 0) return
         val chapterIndex = controller.chapterIndex.value
-        val position = ports.currentPosition ?: return
-        if (position.chapterIndex != chapterIndex) return
+        if (!canPublish(chapterIndex)) return
         val real = geometry.paragraphBase + index
         var pos = geometry.paragraphStart(real) ?: return
         if (index == 0) pos += geometry.firstParagraphSkip
@@ -63,10 +68,23 @@ class ReadAloudChapterCoordinator(
     /** 字级推进: 按念到的字发布进度并联动翻页, 长段跨页才能及时翻过去。 */
     fun syncSpeakPosition(pos: Int) {
         val chapterIndex = controller.chapterIndex.value
-        val position = ports.currentPosition ?: return
-        if (position.chapterIndex != chapterIndex) return
+        if (!canPublish(chapterIndex)) return
         ports.advanceReadAloudPage(chapterIndex, pos)
         ports.positionPublisher.publishPosition(pos)
+    }
+
+    /**
+     * 阅读页停在正在念的章, 且用户挪过的位置 [onPosition] 已经看过。
+     *
+     * 用户刚挪、还没轮到看时念的仍是旧位置, 报出去会盖掉用户的位置, 那次翻页就丢了。
+     */
+    private fun canPublish(chapterIndex: Int): Boolean {
+        val position = ports.currentPosition ?: return false
+        val seen = seenPosition.value
+        val isSeen = seen == null || position.origin == PositionOrigin.ReadAloud || position == seen
+        if (isSeen && position.chapterIndex == chapterIndex) return true
+        progressHeld.value = true
+        return false
     }
 
     /** 起监听: 装载答复与章节排版更新合并看。可重复调用, 已在跑时不会重建。 */
@@ -88,7 +106,10 @@ class ReadAloudChapterCoordinator(
     }
 
     /**
-     * 位置跟随: 阅读位置被挪出当前朗读段时跟过去, 自己驱动的那几帧不跟。
+     * 位置跟随: 阅读位置被挪出当前朗读段、或挪到正在念的字以外的页时跟过去,
+     * 自己驱动的那几帧不跟。
+     *
+     * 只看段不够: 一段跨页时翻到下一页仍在同一段里, 不跟的话下一次进度会把页拉回来。
      *
      * @param paragraphRange 当前朗读段在章内的字符区间
      * @param onFollow 需要跟随时的回调, 由平台决定如何重建
@@ -100,11 +121,40 @@ class ReadAloudChapterCoordinator(
         onFollow: (ReadAloudPosition) -> Unit,
         onPauseMove: (ReadAloudPosition) -> Unit,
     ) {
+        seenPosition.value = position
+        var republish = progressHeld.getAndSet(false)
+        followPosition(
+            position, paragraphRange,
+            onFollow = {
+                onFollow(it)
+                // 跟到的位置可能与原来念到的字相同, 状态没变化就不会自己报
+                republish = true
+            },
+            onPauseMove = onPauseMove,
+        )
+        when (controller.state.value) {
+            ReadAloudState.PLAYING -> if (republish) syncSpeakPosition(controller.speakPosition.value)
+            // 等的章在阅读页还没换过去时就装好了, 那次答复没用上; 现在换过去了, 接着念
+            ReadAloudState.WAITING -> if (position.chapterIndex == controller.chapterIndex.value &&
+                ports.isChapterTextReady(position.chapterIndex)
+            ) retryByCurrentChapter(position.chapterIndex)
+            else -> Unit
+        }
+    }
+
+    private fun followPosition(
+        position: ReadAloudPosition,
+        paragraphRange: () -> IntRange,
+        onFollow: (ReadAloudPosition) -> Unit,
+        onPauseMove: (ReadAloudPosition) -> Unit,
+    ) {
         val state = controller.state.value
         // 回上一章且该章未预载时位置是待定值 (排版完成后才归一为末页页首), 不可当真位置用
         if (position.chapterPosition == POSITION_PENDING_PAGE) return
         if (state == ReadAloudState.PAUSED) {
-            if (position.chapterIndex != controller.chapterIndex.value ||
+            // 用户翻过页就从翻到的那一页念 (翻走又翻回来也一样, 不能留着中途那一页)
+            if (position.origin != PositionOrigin.ReadAloud ||
+                position.chapterIndex != controller.chapterIndex.value ||
                 position.chapterPosition !in paragraphRange()
             ) {
                 onPauseMove(position)
@@ -112,10 +162,11 @@ class ReadAloudChapterCoordinator(
             return
         }
         if (state != ReadAloudState.PLAYING) {
-            // 等章期间用户翻到别的章: 跟着过去 —— 那本就是他要听的地方
+            // 等章期间用户翻到别的章、或滑到等的这一章里某一行: 跟着过去 —— 那本就是他要听的地方
             if (state == ReadAloudState.WAITING &&
-                position.chapterIndex != controller.chapterIndex.value &&
-                position.origin == PositionOrigin.User
+                position.origin != PositionOrigin.ReadAloud &&
+                (position.chapterIndex != controller.chapterIndex.value ||
+                    position.origin == PositionOrigin.Scroll)
             ) {
                 onFollow(position)
             }
@@ -128,10 +179,23 @@ class ReadAloudChapterCoordinator(
         }
         // 朗读自己推进写入的位置: 那正是朗读所在段, 不需跟随
         if (position.origin == PositionOrigin.ReadAloud) return
-        // 用户写的同一段内位置 (或页内小范围拖动): 段区间内不重开
-        if (position.chapterPosition in paragraphRange()) return
-        onFollow(position)
+        val alreadyThere = if (position.origin == PositionOrigin.Scroll) {
+            // 滑动停下的那一行总从行首念, 除非朗读刚好就从这里开始
+            position.chapterPosition == controller.speakPosition.value
+        } else {
+            // 用户写的位置仍在正在念的那一段、那一页: 不重开
+            isAtSpokenPlace(position, paragraphRange())
+        }
+        if (!alreadyThere) onFollow(position)
     }
+
+    /** [position] 与正在念的字同段且同页 (调用方已确认同章)。 */
+    private fun isAtSpokenPlace(position: ReadAloudPosition, paragraphRange: IntRange): Boolean =
+        position.chapterPosition in paragraphRange && ports.isSamePage(
+            position.chapterIndex,
+            position.chapterPosition,
+            controller.speakPosition.value,
+        )
 
     /** 会话每次进入等待就调一次: 按当前事实对齐, 不轮询。 */
     fun onWaiting() {
@@ -164,10 +228,15 @@ class ReadAloudChapterCoordinator(
         }
     }
 
-    /** 章节排版更新: 只停着等章时才有意义; 同一更新只处理一次。 */
+    /** 章节排版更新: 停着等章时续读, 同一更新只处理一次; 正在念这一章时补报进度。 */
     private fun onChapterUpdate(update: ReadAloudChapterUpdate) {
-        if (controller.state.value != ReadAloudState.WAITING) return
         if (update.chapterIndex != controller.chapterIndex.value) return
+        if (controller.state.value == ReadAloudState.PLAYING && update.error == null) {
+            // 朗读先换到这一章, 阅读页装好之前报的进度没人接
+            syncSpeakPosition(controller.speakPosition.value)
+            return
+        }
+        if (controller.state.value != ReadAloudState.WAITING) return
         if (handledUpdate.getAndSet(update) == update) return
         if (update.error != null) {
             controller.reportError(update.error)

@@ -607,8 +607,8 @@ open class ReadBookShared : CoroutineScope {
     }
 
     /** 切页时调用 (durChapterPos 变化) */
-    fun updateDurChapterPos(pos: Int) {
-        durChapterPosValue = pos
+    fun updateDurChapterPos(pos: Int, origin: PositionOrigin = PositionOrigin.User) {
+        writePosition(pos, origin)
         callback?.onPageChanged()
     }
 
@@ -693,6 +693,9 @@ open class ReadBookShared : CoroutineScope {
 enum class PositionOrigin {
     /** 用户翻页/跳章等主动操作。 */
     User,
+
+    /** 滚动模式边听边滑, 停稳后屏幕最上面那一行: 朗读总要从这里接着念。 */
+    Scroll,
 
     /** 朗读自己推进进度。 */
     ReadAloud,

@@ -454,6 +454,9 @@ interface ReadAloudHostPorts {
     /** 朗读位置推进联动: 返回是否发生了翻页; 无活动阅读页时 no-op 返回 false。 */
     fun advanceReadAloudPage(chapterIndex: Int, readingPos: Int): Boolean = false
 
+    /** 该章内两个字符位置是否排在同一页; 该章不是阅读页当前章时无从判断, 按同页算。 */
+    fun isSamePage(chapterIndex: Int, firstPosition: Int, secondPosition: Int): Boolean = true
+
     /** [chapterIndex] 的正文是否已排版就绪 (三章滑窗内命中该章, 且不是占位消息页)。 */
     fun isChapterTextReady(chapterIndex: Int): Boolean = false
 

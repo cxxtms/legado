@@ -122,6 +122,11 @@ class ScrollPageDelegateCompose(
         }
     }
 
+    override fun syncScrollPosition() {
+        syncRenderPages()
+        onExternalScrollOffset(viewModel.scrollOffset.value)
+    }
+
     // endregion
 
     // region 状态
@@ -169,6 +174,12 @@ class ScrollPageDelegateCompose(
     override fun onAutoScrollBy(deltaPx: Float): Boolean = applyScrollDelta(-deltaPx)
 
     // region 滚动核心算法 (对照旧 ContentTextView.scroll :138-170)
+
+    /** 用户的滚动 (拖动/惯性/点击翻页/滚轮/按键): 先告诉朗读画面在动, 停稳后它从屏幕顶部接着念。 */
+    private fun applyUserScroll(delta: Float): Boolean {
+        if (delta != 0f) viewModel.onUserScroll()
+        return applyScrollDelta(delta)
+    }
 
     /**
      * 应用滚动增量并折算页边界 (对照旧 scroll() 的四个分支, 顺序一致):
@@ -257,7 +268,7 @@ class ScrollPageDelegateCompose(
     fun scrollBy(deltaPx: Float): Boolean {
         if (deltaPx == 0f) return true
         abortAnim()
-        return applyScrollDelta(deltaPx)
+        return applyUserScroll(deltaPx)
     }
 
     /**
@@ -284,7 +295,7 @@ class ScrollPageDelegateCompose(
         // 越界部分同步折算 (跨页), 与 scrollBy 一致 (abortAnim 已恢复自动翻页)
         val rest = deltaPx - inPage
         if (rest != 0f) {
-            return applyScrollDelta(rest)
+            return applyUserScroll(rest)
         }
         return true
     }
@@ -390,7 +401,7 @@ class ScrollPageDelegateCompose(
             touchY = y
             val delta = y - lastY
             if (delta != 0f) {
-                if (!applyScrollDelta(delta)) {
+                if (!applyUserScroll(delta)) {
                     // 硬边界 (书首/书末): 复位手势, 后续移动重新起算 (对照旧 abortAnim 后重新追踪)
                     isMoved = false
                     isRunning = false
@@ -440,7 +451,7 @@ class ScrollPageDelegateCompose(
                 val delta = bounded - lastValue
                 lastValue = bounded
                 // 命中硬边界 (书首/书末) 或已到行程上限: 停止惯性 (对照原版 abortAnim)
-                if (!applyScrollDelta(delta) || bounded != value) {
+                if (!applyUserScroll(delta) || bounded != value) {
                     cancelAnimation()
                 }
             }
@@ -577,7 +588,7 @@ class ScrollPageDelegateCompose(
         ) {
             val step = value - last
             last = value
-            if (!applyScrollDelta(step)) {
+            if (!applyUserScroll(step)) {
                 cancelAnimation()
             }
         }

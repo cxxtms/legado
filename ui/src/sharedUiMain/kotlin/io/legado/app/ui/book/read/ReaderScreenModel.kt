@@ -506,9 +506,7 @@ class ReaderScreenModel(
         }
         // 朗读进度推进 (对照 app 端 TTS_PROGRESS sticky 观察者, replay=1 会在订阅时重放最后进度)
         scope.launch {
-            ReadBookEvents.ttsProgress.collect { chapterStart ->
-                viewModel.onTtsProgress(chapterStart)
-            }
+            ReadBookEvents.ttsProgress.collect { viewModel.onTtsProgress() }
         }
         // 时间/电池刷新 (对照 app 端 TIME_CHANGED/BATTERY_CHANGED 观察者 → PageView.upTime/upBattery):
         // 平台广播经 ReadBookEvents 推送, 订阅者更新 StateFlow 驱动 tip 槽位重组

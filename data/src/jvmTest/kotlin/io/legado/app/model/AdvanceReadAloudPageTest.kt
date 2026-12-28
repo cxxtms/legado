@@ -99,6 +99,13 @@ class AdvanceReadAloudPageTest {
     }
 
     @Test
+    fun `按排版页判断两个位置是否同页`() {
+        assertTrue(ActiveReadAloudHostPorts.isSamePage(0, 10, 19))
+        assertFalse(ActiveReadAloudHostPorts.isSamePage(0, 19, 20))
+        assertTrue("不是当前章时无从判断, 按同页算", ActiveReadAloudHostPorts.isSamePage(1, 0, 25))
+    }
+
+    @Test
     fun `翻不动时如实返回失败不虚报完成`() {
         attachOwner { false }
         assertFalse(ActiveReadAloudHostPorts.advanceReadAloudPage(0, 25))

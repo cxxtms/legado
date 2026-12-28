@@ -1,5 +1,6 @@
 package io.legado.app.ui.book.read
 
+import io.legado.app.constant.AppPattern
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.AppDbProviders
@@ -95,6 +96,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import okio.FileNotFoundException
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
@@ -107,6 +110,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.math.min
 
 /**
  * KMP 版阅读 ViewModel：用 Compose 状态流替代 app 端 `ReadBookActivity` 持有的
@@ -134,6 +138,9 @@ import kotlinx.coroutines.withContext
 
 /** 高度-only 排版变化去抖窗口（ms），对照原版 ChapterProvider.upViewSize 的 postDelayed(300)。 */
 private const val LAYOUT_HEIGHT_DEBOUNCE_MS = 300L
+
+/** 滚动模式边听边滑: 画面多久没再动算停稳。 */
+private const val SCROLL_SETTLE_MILLIS = 400L
 
 /**
  * 权限拒绝事件载荷 (对照 app 端 `ReadBookViewModel.permissionDenialLiveData` 的 Int 值)。
@@ -300,7 +307,9 @@ class ReadBookViewModelShared(
      * 与 [onTtsProgress] 的区别是不带"朗读播放中"守卫（宿主自己已判过状态）。
      */
     fun setAloudHighlight(chapterPos: Int) {
-        _ttsHighlight.value = TTSHighlightOverlay(readBook.durChapterIndex.value, chapterPos)
+        val highlight = TTSHighlightOverlay(readBook.durChapterIndex.value, chapterPos)
+        lastAloudPosition = highlight
+        _ttsHighlight.value = highlight
     }
     // endregion
 
@@ -917,21 +926,150 @@ class ReadBookViewModelShared(
         }
     }
 
+    // endregion
+
+    // region 滚动模式边听边滑
+    //
+    // - 念到下一页, 这一页停到屏幕顶端; 同一页里不动画面
+    // - 用户滑动期间朗读照常念, 但不挪画面; 停稳后从屏幕最上面那一行接着念
+
+    /** 用户正在滑动 (含惯性), 停稳 [SCROLL_SETTLE_MILLIS] 后才为 false。 */
+    private val userScrolling = MutableStateFlow(false)
+
+    private var scrollSettleJob: Job? = null
+
+    /** 这次滑动开始时的样子: 停下后最上面那一行没变就当没滑过。 */
+    private var scrollStart: ScrollStart? = null
+
+    /** 滑动期间朗读念到的位置、换到的章; 停下后朗读不用换位置就补上。 */
+    private var pendingAloudPosition: TTSHighlightOverlay? = null
+    private var pendingAloudChapter: Int? = null
+
+    /** 滑动停下时朗读最后一次报的进度; 报出新的之前, 收到的都是滑动前的旧进度。 */
+    private var staleTtsProgress: Int? = null
+
+    /** 上一次念到的位置; 不随暂停、翻页清除, 滑动停下时用来判断是不是停在正在念的那一行。 */
+    private var lastAloudPosition: TTSHighlightOverlay? = null
+
+    private class ScrollStart(
+        val topLine: Pair<Int, Int>?,
+        val pageIndex: Int,
+        val position: ReadAloudPosition,
+    )
+
+    /** 滚动模式每次用户滑动画面之前调用。 */
+    fun onUserScroll() {
+        val platform = ReadBookPlatforms.get()
+        if (!userScrolling.value) {
+            if (!platform.isReadAloudRun) return
+            scrollStart = ScrollStart(
+                topLine = topReadableLine()?.let { it.textPage.chapterIndex to it.chapterPosition },
+                pageIndex = readBook.durPageIndexValue,
+                position = readAloudOwner.currentPosition,
+            )
+            userScrolling.value = true
+        }
+        scrollSettleJob?.cancel()
+        scrollSettleJob = scope.launch {
+            // 滑进还没装好的章: 正文出来才知道最上面是哪一行
+            do delay(SCROLL_SETTLE_MILLIS)
+            while (platform.isReadAloudRun && readBook.curTextChapter.value == null && readBook.msg == null)
+            if (platform.isReadAloudRun && !moveAloudToTopLine()) {
+                pendingAloudChapter?.takeIf { it != readBook.durChapterIndexValue }
+                    ?.let { moveToAloudChapter(it).join() }
+            }
+            val pending = pendingAloudPosition
+            scrollStart = null
+            pendingAloudChapter = null
+            pendingAloudPosition = null
+            userScrolling.value = false
+            if (pending != null && pending.chapterIndex == readBook.durChapterIndexValue &&
+                readBook.positionSnapshot.value.origin == PositionOrigin.ReadAloud
+            ) applyTtsProgress(pending.chapterPos)
+        }
+    }
+
+    /** 朗读自己换章: 从页顶开始 (沿用旧章的滚动偏移会裁掉开头), 位置记为朗读写的。 */
+    private fun moveToAloudChapter(chapterIndex: Int): Job = loadChapterInternal(
+        index = chapterIndex,
+        chapterPos = null,
+        keepScrollOffset = false,
+        success = null,
+        origin = PositionOrigin.ReadAloud,
+    )
+
+    /** 滑动停下: 把阅读位置写成屏幕最上面那一行, 朗读据此跟过来。返回朗读是否要换位置。 */
+    private fun moveAloudToTopLine(): Boolean {
+        // 屏幕上没有能念的字 (图片、出错的章): 沿用滑动途中换页写下的位置
+        val line = topReadableLine() ?: return false
+        val start = scrollStart
+        if (start?.topLine == line.textPage.chapterIndex to line.chapterPosition &&
+            start.position.chapterIndex == readBook.durChapterIndexValue &&
+            start.pageIndex == readBook.durPageIndexValue
+        ) {
+            readBook.writePosition(start.position.chapterPosition, start.position.origin)
+            return false
+        }
+        if (line.textPage !== _curTextPage.value && !moveToVisibleNextPage()) return false
+        // 正在念的字就在这一行: 接着念, 不从行首重来。暂停时照样记下, 好盖掉之前滑到的位置
+        val spoken = pendingAloudPosition ?: lastAloudPosition
+        if (spoken != null && !ReadBookPlatforms.get().isReadAloudPause && pendingAloudChapter == null &&
+            spoken.chapterIndex == line.textPage.chapterIndex &&
+            spoken.chapterPos in line.chapterPosition until line.chapterPosition + line.charSize
+        ) {
+            readBook.updateDurChapterPosByReadAloud(spoken.chapterPos)
+            return false
+        }
+        staleTtsProgress = ReadBookEvents.ttsProgress.replayCache.lastOrNull()
+        readBook.writePosition(line.chapterPosition, PositionOrigin.Scroll)
+        return true
+    }
+
+    /** 当前页只剩页尾 (空白、分隔符或插图) 在屏幕顶端: 换到下一页。 */
+    private fun moveToVisibleNextPage(): Boolean {
+        val offset = _scrollOffset.value + (_curTextPage.value?.height ?: return false)
+        if (!nextPage() && !moveToNextChapter()) return false
+        updateScrollOffset(min(0f, offset).toInt())
+        pageDelegate?.syncScrollPosition()
+        return true
+    }
+
+    /** 屏幕上第一行能念的字; 当前页剩下的部分没有时看下一页。 */
+    private fun topReadableLine(): TextLine? {
+        val curPage = _curTextPage.value?.takeIf { !it.isMsgPage } ?: return null
+        val offset = _scrollOffset.value.toFloat()
+        return firstReadableLine(curPage, offset)
+            ?: _nextTextPage.value?.takeIf { !it.isMsgPage }?.let { firstReadableLine(it, offset + curPage.height) }
+    }
+
+    private fun firstReadableLine(page: TextPage, offset: Float): TextLine? = page.lines.firstOrNull {
+        !it.isImage && it.isVisible(offset) && !it.text.matches(AppPattern.notReadAloudRegex)
+    }
+
     /**
-     * 跳到章内字符位置并刷新页面流。
-     *
-     * 对照 app 端 ReadBookActivity 的 TTS_PROGRESS 观察者
-     * (`ReadBook.durChapterPos = chapterStart` + upContent): 朗读推进到某段时把阅读位置
-     * 拉到该段。滚动模式下与原版一致地把拼接基准页换成当前段所在页并归零滚动偏移 ——
-     * 基准页换了偏移却不归零, 当前段就会被视口上下裁切甚至整个落在视口外。
+     * 朗读念到 [pos]: 跟着挪阅读位置。滚动模式念到别的页时, 那一页停到屏幕顶端;
+     * 同一页里不动画面 (用户滑到的地方要留住), 除非正在念的那一行看不见。
      */
-    fun updateReadPosition(pos: Int) {
+    private fun moveToAloudPosition(chapter: TextChapterShared, pos: Int) {
+        val oldPage = readBook.durPageIndexValue.coerceAtLeast(0)
+        val newPage = chapter.getPageIndexByCharIndex(pos).coerceAtLeast(0)
         readBook.updateDurChapterPosByReadAloud(pos)
         syncPageFlows()
-        if (isScrollPageAnim) resetScrollOffset()
+        if (isScrollPageAnim && (newPage != oldPage || !isAloudLineVisible(chapter, newPage, pos))) {
+            resetScrollOffset()
+            pageDelegate?.syncScrollPosition()
+        }
+        if (newPage != oldPage) {
+            ReadBookEvents.postPageChanged()
+            preDownload()
+        }
         // 对照原版 TTS_PROGRESS → upContent → upSeekBarProgress: 朗读推进时刷新菜单进度条
         ReadBookEvents.postSeekBarChange()
     }
+
+    private fun isAloudLineVisible(chapter: TextChapterShared, pageIndex: Int, pos: Int): Boolean =
+        chapter.getPage(pageIndex)?.lines?.lastOrNull { it.chapterPosition <= pos }
+            ?.isVisible(_scrollOffset.value.toFloat()) ?: true
 
     // endregion
 
@@ -942,11 +1080,17 @@ class ReadBookViewModelShared(
     private val readAloudOwner = object : ActiveReadAloudOwner {
         override val readBook: ReadBookShared get() = this@ReadBookViewModelShared.readBook
         // 章号、位置、来源三者在同一帧里读出: 翻章时位置值可能不变 (0→0), 章号变化
-        // 必须自己驱动一次; 来源与位置同一次发布, 不会错配
+        // 必须自己驱动一次; 来源与位置同一次发布, 不会错配。
+        // 滑动途中换页写下的位置不报, 停稳后才报: 否则滑过几页朗读就重开几次
+        override val currentPosition: ReadAloudPosition
+            get() = scrollStart?.position ?: super.currentPosition
         override val positionUpdates =
-            combine(readBook.durChapterIndex, readBook.positionSnapshot) { index, snapshot ->
-                ReadAloudPosition(index, snapshot.chapterPosition, snapshot.origin)
-            }
+            combine(
+                readBook.durChapterIndex, readBook.positionSnapshot, userScrolling,
+            ) { index, snapshot, scrolling ->
+                if (scrolling) null
+                else ReadAloudPosition(index, snapshot.chapterPosition, snapshot.origin)
+            }.filterNotNull().distinctUntilChanged()
         override val chapterUpdates = readBook.curTextChapter.mapNotNull { chapter ->
             chapter ?: return@mapNotNull null
             val error = chapter.pages.firstOrNull()?.takeIf { it.isMsgPage }
@@ -969,13 +1113,23 @@ class ReadBookViewModelShared(
 
         override fun moveToChapter(chapterIndex: Int) {
             scope.launch(mainDispatcher) {
-                if (readBook.durChapterIndexValue != chapterIndex) {
-                    loadChapter(chapterIndex, keepScrollOffset = true)
+                // 用户正在滑: 不抢画面, 停下后朗读不用换位置才换章
+                if (userScrolling.value) {
+                    pendingAloudChapter = chapterIndex
+                } else if (readBook.durChapterIndexValue != chapterIndex) {
+                    moveToAloudChapter(chapterIndex)
                 }
             }
         }
 
-        override fun moveToNextPage(origin: PositionOrigin): Boolean = nextPage(origin)
+        override fun moveToNextPage(origin: PositionOrigin): Boolean {
+            // 滚动模式由 [onTtsProgress] 换页, 页和偏移才能一起换; 没有阅读页时没人处理进度,
+            // 用户刚跳到别处时要先翻过去才认得出这不是旧进度, 这两种照翻
+            if (origin == PositionOrigin.ReadAloud && isScrollPageAnim && pageDelegate != null &&
+                (userScrolling.value || readBook.positionSnapshot.value.origin != PositionOrigin.User)
+            ) return false
+            return nextPage(origin)
+        }
 
         override val chapterSignals: Flow<ReadAloudChapterSignal> = readAloudChapterSignals
 
@@ -1231,6 +1385,7 @@ class ReadBookViewModelShared(
         keepScrollOffset: Boolean,
         success: (() -> Unit)?,
         saveOnAccept: Boolean = false,
+        origin: PositionOrigin = PositionOrigin.User,
     ): Job {
         prepareContentForBook()
         return loadGuard.launch(index) {
@@ -1244,7 +1399,7 @@ class ReadBookViewModelShared(
                 readBook.clearActiveChapter()
                 readBook.clearTextChapter()
                 readBook.updateDurChapterIndex(index)
-                readBook.updateDurChapterPos(chapterPos ?: 0)
+                readBook.updateDurChapterPos(chapterPos ?: 0, origin)
                 loadGuard.detachOutside(index)
             } else {
                 if (chapterPos != null) readBook.updateDurChapterPos(chapterPos)
@@ -1972,8 +2127,11 @@ class ReadBookViewModelShared(
      */
     fun nextPage(origin: PositionOrigin = PositionOrigin.User): Boolean {
         if (!readBook.nextPage(origin)) return false
-        // 手动翻页离开朗读页即清高亮（对照原版 moveToNextPage 的 removePageAloudSpan）
-        _ttsHighlight.value = null
+        // 手动翻页离开朗读页即清高亮（对照原版 moveToNextPage 的 removePageAloudSpan）;
+        // 边听边滑时正在念的段可能还在屏幕上, 高亮留着
+        if (!userScrolling.value) _ttsHighlight.value = null
+        // 朗读翻的页从页顶开始; 用户滑动翻的页由滚动手势自己折算偏移
+        if (origin == PositionOrigin.ReadAloud && isScrollPageAnim) resetScrollOffset()
         syncPageFlows()
         // 对照 app 端 setPageIndex → curPageChanged → preDownload
         preDownload()
@@ -2503,15 +2661,36 @@ class ReadBookViewModelShared(
      * `ReadBook.durChapterPos = chapterStart` + `page.upPageAloudSpan(aloudSpanStart)` + `upContent()`)。
      *
      * - 仅朗读播放中推进（原版守卫 `BaseReadAloudService.isPlay()`，忽略停止/暂停后的粘性重放）
-     * - `updateReadPosition` 等价原版 `durChapterPos = chapterStart` + `upContent`：
+     * - [moveToAloudPosition] 等价原版 `durChapterPos = chapterStart` + `upContent`：
      *   跨页时页面流随之翻到朗读页（原版 pageIndex 由 durChapterPos 派生）
      * - 高亮只记 [ttsHighlight] 区间，绘制期投影成行（原版是往行上写 isReadAloud 标志位）
      */
-    fun onTtsProgress(chapterStart: Int) {
+    fun onTtsProgress() {
+        // 取处理这一刻的最新进度: 事件排队期间用户可能已经挪过位置
+        val chapterStart = ReadBookEvents.ttsProgress.replayCache.lastOrNull() ?: return
+        val position = readBook.positionSnapshot.value
+        when {
+            // 用户正在滑: 不动画面, 先记着
+            userScrolling.value -> scrollStart?.let {
+                pendingAloudPosition = TTSHighlightOverlay(it.position.chapterIndex, chapterStart)
+            }
+            // 滑动刚停下, 朗读还没跟过来
+            position.origin == PositionOrigin.Scroll && chapterStart == staleTtsProgress &&
+                chapterStart != position.chapterPosition -> Unit
+            else -> applyTtsProgress(chapterStart)
+        }
+    }
+
+    private fun applyTtsProgress(chapterStart: Int) {
         val platform = ReadBookPlatforms.get()
         if (!platform.isReadAloudRun || platform.isReadAloudPause) return
-        if (readBook.curTextChapter.value == null) return
-        updateReadPosition(chapterStart)
+        val chapter = readBook.curTextChapter.value ?: return
+        // 用户刚翻页、朗读还没跟过去: 这是翻页前排队的旧进度, 写进去会把页拉回来。
+        // 朗读自己换到后面的页时会先翻页, 那时来源已是朗读, 不会落到这里
+        if (readBook.positionSnapshot.value.origin == PositionOrigin.User &&
+            chapter.getPageIndexByCharIndex(chapterStart) != readBook.durPageIndexValue
+        ) return
+        moveToAloudPosition(chapter, chapterStart)
         setAloudHighlight(chapterStart)
     }
     // endregion

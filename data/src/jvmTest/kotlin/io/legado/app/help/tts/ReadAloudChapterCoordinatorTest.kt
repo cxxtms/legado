@@ -7,6 +7,7 @@ import io.legado.app.service.ReadAloudChapterPlan
 import io.legado.app.service.ReadAloudControllerShared
 import io.legado.app.service.ReadAloudPlanBuilder
 import io.legado.app.service.ReadAloudPlaybackPort
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -34,14 +35,18 @@ class ReadAloudChapterCoordinatorTest {
             override fun chapterText(chapterIndex: Int): String? = source.textOf(chapterIndex)
         }
         val signals = MutableSharedFlow<ReadAloudChapterSignal>(extraBufferCapacity = 8)
+        val updates = MutableSharedFlow<ReadAloudChapterUpdate>(extraBufferCapacity = 8)
         val prefetched = mutableListOf<Int>()
+        val published = mutableListOf<Int>()
         var sourceAvailable = true
         var position: ReadAloudPosition? = null
         var readyChapters: MutableSet<Int> = mutableSetOf()
 
         override val chapterNavigation = ReadAloudChapterNavigationPort { }
         override val positionPublisher = object : ReadAloudPositionPublisher {
-            override fun publishPosition(chapterPosition: Int) = Unit
+            override fun publishPosition(chapterPosition: Int) {
+                published += chapterPosition
+            }
             override fun publishState(state: Int) = Unit
             override fun publishTimer(minute: Int) = Unit
         }
@@ -51,7 +56,7 @@ class ReadAloudChapterCoordinatorTest {
         }
         override val currentPosition: ReadAloudPosition? get() = position
         override val positionUpdates: Flow<ReadAloudPosition> get() = emptyFlow()
-        override val chapterUpdates: Flow<ReadAloudChapterUpdate> get() = emptyFlow()
+        override val chapterUpdates: Flow<ReadAloudChapterUpdate> get() = updates
         override val chapterSourceAvailable: Boolean get() = sourceAvailable
         override val chapterSignals: Flow<ReadAloudChapterSignal> get() = signals
         override fun prefetchChapter(chapterIndex: Int) {
@@ -59,6 +64,11 @@ class ReadAloudChapterCoordinatorTest {
         }
         override fun isChapterTextReady(chapterIndex: Int): Boolean =
             chapterIndex in readyChapters
+
+        /** 每页字数; 0 = 整章一页。 */
+        var pageLength = 0
+        override fun isSamePage(chapterIndex: Int, firstPosition: Int, secondPosition: Int): Boolean =
+            pageLength == 0 || firstPosition / pageLength == secondPosition / pageLength
     }
 
     private class FakeChapterData(
@@ -131,7 +141,7 @@ class ReadAloudChapterCoordinatorTest {
     }
 
     @Test
-    fun `用户在同一段内挪动位置不重开`() {
+    fun `用户在同一段同一页内挪动位置不重开`() {
         val ports = FakePorts(FakeChapterData(3, mapOf(0 to "甲一", 1 to "乙一")))
         val controller = controller(ports)
         controller.start(0)
@@ -146,6 +156,50 @@ class ReadAloudChapterCoordinatorTest {
         )
 
         assertEquals(0, followed)
+    }
+
+    @Test
+    fun `同一段跨页时用户翻页要跟过去`() {
+        val ports = FakePorts(FakeChapterData(1, mapOf(0 to "长".repeat(30)))).apply { pageLength = 10 }
+        val controller = controller(ports)
+        controller.start(0, 12)
+        val coordinator = ReadAloudChapterCoordinator(ports) { controller }
+
+        // 正念到第 2 页: 往后翻、往前翻都要跟, 仍在第 2 页则不动
+        val followed = listOf(20, 0, 10).mapNotNull { pageStart ->
+            var follow: ReadAloudPosition? = null
+            coordinator.onPosition(
+                position = ReadAloudPosition(0, pageStart, PositionOrigin.User),
+                paragraphRange = { 0 until 31 },
+                onFollow = { follow = it },
+                onPauseMove = { },
+            )
+            follow?.chapterPosition
+        }
+
+        assertEquals(listOf(20, 0), followed)
+    }
+
+    @Test
+    fun `暂停后同一段里翻页从最后停留的那一页念`() {
+        val ports = FakePorts(FakeChapterData(1, mapOf(0 to "长".repeat(30)))).apply { pageLength = 10 }
+        val controller = controller(ports)
+        controller.start(0, 12)
+        controller.pause()
+        val coordinator = ReadAloudChapterCoordinator(ports) { controller }
+
+        var pending: Int? = null
+        fun turnTo(pageStart: Int) = coordinator.onPosition(
+            position = ReadAloudPosition(0, pageStart, PositionOrigin.User),
+            paragraphRange = { 0 until 31 },
+            onFollow = { },
+            onPauseMove = { pending = it.chapterPosition },
+        )
+
+        turnTo(20)
+        assertEquals("翻到下一页应从新页念", 20, pending)
+        turnTo(10)
+        assertEquals("翻回来后不能还从中途那一页念", 10, pending)
     }
 
     @Test
@@ -286,5 +340,115 @@ class ReadAloudChapterCoordinatorTest {
         } finally {
             watch.cancel()
         }
+    }
+
+    @Test
+    fun `滑动停下的那一行就算在同一段也要跟`() {
+        val ports = FakePorts(FakeChapterData(1, mapOf(0 to "甲一二三四五六七八九")))
+        val controller = controller(ports)
+        controller.start(0)
+        val coordinator = ReadAloudChapterCoordinator(ports) { controller }
+        val followed = mutableListOf<Int>()
+        val paused = mutableListOf<Int>()
+        fun scrollTo(position: Int) = coordinator.onPosition(
+            position = ReadAloudPosition(0, position, PositionOrigin.Scroll),
+            paragraphRange = { 0..10 },
+            onFollow = { followed += it.chapterPosition },
+            onPauseMove = { paused += it.chapterPosition },
+        )
+
+        scrollTo(5)
+        controller.pause()
+        scrollTo(3)
+
+        assertEquals(listOf(5), followed)
+        assertEquals("暂停时先记着, 继续时从那里念", listOf(3), paused)
+    }
+
+    @Test
+    fun `用户刚翻页还没跟上时旧进度不报, 跟上后补报`() {
+        val ports = FakePorts(FakeChapterData(1, mapOf(0 to "甲一二三四五六七八九"))).apply { pageLength = 5 }
+        val controller = controller(ports)
+        controller.start(0, 6)
+        val coordinator = ReadAloudChapterCoordinator(ports) { controller }
+        fun arrive(position: ReadAloudPosition) {
+            ports.position = position
+            coordinator.onPosition(
+                position = position,
+                paragraphRange = { 0..10 },
+                onFollow = { controller.seekTo(it.chapterPosition, it.chapterIndex) },
+                onPauseMove = { },
+            )
+        }
+        arrive(ReadAloudPosition(0, 6, PositionOrigin.ReadAloud))
+
+        // 往回翻到第 1 页, 监听还没轮到
+        ports.position = ReadAloudPosition(0, 0, PositionOrigin.User)
+        coordinator.syncSpeakPosition(7)
+        assertEquals("旧进度会把页翻回去", emptyList<Int>(), ports.published)
+
+        arrive(ReadAloudPosition(0, 0, PositionOrigin.User))
+        assertEquals(listOf(0), ports.published)
+    }
+
+    /** 停在第 2 章等正文; 正文装好了, 但那时阅读页还停在第 1 章 (用户正在滑)。 */
+    private fun waitingWhileScrolling(): Pair<FakePorts, ReadAloudControllerShared> {
+        val ports = FakePorts(FakeChapterData(2, mapOf(0 to "甲一"))).apply {
+            position = ReadAloudPosition(0, 0, PositionOrigin.ReadAloud)
+        }
+        val controller = controller(ports)
+        controller.start(1)
+        assertEquals(ReadAloudControllerShared.ReadAloudState.WAITING, controller.state.value)
+        ports.source.texts[1] = "乙一二三\n乙四五六"
+        ports.readyChapters += 1
+        return ports to controller
+    }
+
+    private fun arrive(ports: FakePorts, controller: ReadAloudControllerShared, position: ReadAloudPosition) {
+        ports.position = position
+        ReadAloudChapterCoordinator(ports) { controller }.onPosition(
+            position = position,
+            paragraphRange = { IntRange.EMPTY },
+            onFollow = { controller.seekTo(it.chapterPosition, it.chapterIndex) },
+            onPauseMove = { },
+        )
+    }
+
+    @Test
+    fun `等的章在滑动期间装好, 阅读页换过去后接着念`() {
+        val (ports, controller) = waitingWhileScrolling()
+
+        arrive(ports, controller, ReadAloudPosition(1, 0, PositionOrigin.ReadAloud))
+
+        assertEquals(ReadAloudControllerShared.ReadAloudState.PLAYING, controller.state.value)
+        assertEquals(0, controller.speakPosition.value)
+    }
+
+    @Test
+    fun `滑到正在等的章里停下, 从停下的那一行念`() {
+        val (ports, controller) = waitingWhileScrolling()
+
+        arrive(ports, controller, ReadAloudPosition(1, 5, PositionOrigin.Scroll))
+
+        assertEquals(ReadAloudControllerShared.ReadAloudState.PLAYING, controller.state.value)
+        assertEquals(5, controller.speakPosition.value)
+    }
+
+    @Test
+    fun `阅读页装好正在念的章时补报进度`() = runBlocking {
+        val ports = FakePorts(FakeChapterData(2, mapOf(0 to "甲一", 1 to "乙一"))).apply {
+            position = ReadAloudPosition(1, 0, PositionOrigin.ReadAloud)
+        }
+        val controller = controller(ports)
+        controller.start(1)
+        val watch = launch(Dispatchers.Unconfined) {
+            ReadAloudChapterCoordinator(ports) { controller }.startWatch()
+        }
+
+        ports.updates.emit(ReadAloudChapterUpdate(0, true, null))
+        assertEquals("别的章装好与正在念的无关", emptyList<Int>(), ports.published)
+        ports.updates.emit(ReadAloudChapterUpdate(1, true, null))
+        assertEquals(listOf(0), ports.published)
+        watch.cancel()
     }
 }
